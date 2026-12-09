@@ -75,30 +75,19 @@ concurrency:
 
 jobs:
   os-tests:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.timeout || 30 }}
+    name: ${{ matrix.leg.name }}
+    runs-on: ${{ matrix.leg.runner }}
+    timeout-minutes: ${{ matrix.leg.timeout || 30 }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Two slices on the free standard runner (3 cores, 3 workers): one lane ran
-          # ~7.5 min and became the slowest required job once the Linux suite split.
-          - name: macOS-only tests (1/2)
-            runner: macos-latest
-            marker: macos
-            slice: 1/2
-          - name: macOS-only tests (2/2)
-            runner: macos-latest
-            marker: macos
-            slice: 2/2
-          - name: Windows-only tests
-            runner: windows-latest-32-core
-            marker: windows
-          - name: Windows-only tests (arm64)
-            runner: windows-latest-32-arm-core
-            marker: windows
-            timeout: 60
+        # windows-latest-32-* exist only in the NousResearch org; on a fork run the macOS legs alone.
+        # A job-level `if:` cannot see the matrix, and `include` cannot take a dynamic expression,
+        # so the legs live in a single JSON vector key.
+        leg: >-
+          ${{ fromJSON(github.repository == 'NousResearch/hermes-agent'
+          && '[{"name":"macOS-only tests (1/2)","runner":"macos-latest","marker":"macos","slice":"1/2"},{"name":"macOS-only tests (2/2)","runner":"macos-latest","marker":"macos","slice":"2/2"},{"name":"Windows-only tests","runner":"windows-latest-32-core","marker":"windows"},{"name":"Windows-only tests (arm64)","runner":"windows-latest-32-arm-core","marker":"windows","timeout":60}]'
+          || '[{"name":"macOS-only tests (1/2)","runner":"macos-latest","marker":"macos","slice":"1/2"},{"name":"macOS-only tests (2/2)","runner":"macos-latest","marker":"macos","slice":"2/2"}]') }}
     steps:
       - name: Checkout code
         uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
@@ -116,12 +105,12 @@ jobs:
           # Installer stage tests inherit setup-pm's HERMES_RUNTIME_DIR. Prepare
           # the verified Git pin once, before per-file parallelism; otherwise
           # each isolated PowerShell stage races to download/extract the archive.
-          packages: ${{ matrix.marker == 'windows' && 'git,ripgrep' || 'ripgrep' }}
+          packages: ${{ matrix.leg.marker == 'windows' && 'git,ripgrep' || 'ripgrep' }}
           extras: '["all", "telegram", "anthropic", "mistral", "fal", "modal", "daytona", "parallel-web"]'
           test-environment: 'true'
           prune-python-cache: true
 
-      - name: Run ${{ matrix.marker }} tests
+      - name: Run ${{ matrix.leg.marker }} tests
         # scripts/run_tests.sh — the canonical runner, same as every other
         # lane: per-file subprocess isolation (run_tests_parallel.py). It
         # natively tolerates per-file empty collections (a platform-gated
@@ -152,16 +141,16 @@ jobs:
           # Process substitution would hide the helper's exit status, so write
           # to a file and check it explicitly.
           if ! python scripts/ci/list_os_marked_tests.py \
-                 "${{ matrix.marker }}" > "$LIST"; then
-            echo "::error::could not enumerate ${{ matrix.marker }} test files"
+                 "${{ matrix.leg.marker }}" > "$LIST"; then
+            echo "::error::could not enumerate ${{ matrix.leg.marker }} test files"
             exit 1
           fi
           if [ ! -s "$LIST" ]; then
-            echo "::error::empty ${{ matrix.marker }} file list"
+            echo "::error::empty ${{ matrix.leg.marker }} file list"
             exit 1
           fi
 
-          echo "selected file(s) for ${{ matrix.marker }}:"
+          echo "selected file(s) for ${{ matrix.leg.marker }}:"
           cat "$LIST"
 
           # Desktop-update hand-off integration tests spawn the real
@@ -193,8 +182,8 @@ jobs:
         env:
           # These files spawn nested PowerShell trees. CPU-count parallelism
           # starves cold child startup before the fixture's idle deadline.
-          HERMES_TEST_WORKERS: ${{ matrix.marker == 'windows' && (runner.arch == 'ARM64' && '16' || '16') || '' }}
-          HERMES_TEST_SLICE: ${{ matrix.slice || '' }}
+          HERMES_TEST_WORKERS: ${{ matrix.leg.marker == 'windows' && (runner.arch == 'ARM64' && '16' || '16') || '' }}
+          HERMES_TEST_SLICE: ${{ matrix.leg.slice || '' }}
           # Belt-and-suspenders with tests/conftest.py's env blanking: no
           # test may reach a real provider API.
           OPENROUTER_API_KEY: ''
@@ -214,7 +203,8 @@ jobs:
     # interpreter selection, non-ASCII profile paths and tool ACLs, partial-clone fetch and
     # venv holders. Its own workflow so wine2e-install/** pushes can run it alone.
     name: Windows install + update E2E
-    if: inputs.e2e_upgrade
+    # Larger runners exist only in the NousResearch org; on a fork this would queue 24h and cancel.
+    if: inputs.e2e_upgrade && github.repository == 'NousResearch/hermes-agent'
     uses: ./.github/workflows/windows-install-update-e2e.yml
     with:
       commit: ${{ inputs.commit }}
@@ -234,7 +224,8 @@ jobs:
     # Windows race that passes on retry is still a race. Tracked Windows bugs are strict
     # xfails (per-file KNOWN tables), so a fix turns this job red until the entry goes.
     name: Windows E2E (real processes)
-    if: inputs.e2e
+    # Larger runners exist only in the NousResearch org; on a fork this would queue 24h and cancel.
+    if: inputs.e2e && github.repository == 'NousResearch/hermes-agent'
     # 32-core like os-tests' Windows row: seven files run in parallel and each spawns
     # process trees; on the 4-vCPU image the suite step took 153-171 s (job 4.7-5.6 min),
     # here 124 s (job 3.1 min), with headroom against scheduling-starved timeouts.

@@ -122,6 +122,7 @@
         {
           description,
           argv,
+          extraServiceConfig ? { },
         }:
         {
           Unit = {
@@ -146,7 +147,7 @@
             UMask = "0077";
             NoNewPrivileges = true;
             PrivateTmp = true;
-          };
+          } // extraServiceConfig;
         };
 
       mkAgent =
@@ -397,6 +398,7 @@
               systemd.user.services.hermes-agent = mkUnit {
                 description = "Hermes Agent Gateway";
                 argv = common.gatewayArgv cfg;
+                extraServiceConfig = common.gatewaySystemdStopConfig cfg;
               };
             })
 

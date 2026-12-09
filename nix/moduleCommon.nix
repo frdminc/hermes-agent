@@ -919,6 +919,30 @@ let
     ]
     ++ cfg.extraArgs;
 
+  # Planned-stop marker and post-stop cgroup reaper for systemd gateway units.
+  # Matches ExecStop / ExecStopPost written by `hermes gateway install`
+  # (hermes_cli/gateway.py) so `systemctl stop` / `restart` exits 0 instead of 1.
+  # `-P` keeps WorkingDirectory off sys.path so a `gateway/` directory there
+  # cannot shadow the packaged `gateway` module.
+  gatewayStopMarkArgv = cfg: [
+    "${(effectivePackage cfg).hermesVenv}/bin/python3"
+    "-P"
+    "-m"
+    "gateway.systemd_stop_mark"
+  ];
+
+  gatewayStopCleanupArgv = cfg: [
+    "${(effectivePackage cfg).hermesVenv}/bin/python3"
+    "-P"
+    "-m"
+    "gateway.cgroup_cleanup"
+  ];
+
+  gatewaySystemdStopConfig = cfg: {
+    ExecStop = "-${lib.escapeShellArgs (gatewayStopMarkArgv cfg)}";
+    ExecStopPost = "-${lib.escapeShellArgs (gatewayStopCleanupArgv cfg)}";
+  };
+
   # The command line of the backend, without the wait.
   backendCommand =
     cfg: host:
@@ -1169,6 +1193,9 @@ in
     deepConfigType
     effectivePackage
     gatewayArgv
+    gatewayStopCleanupArgv
+    gatewayStopMarkArgv
+    gatewaySystemdStopConfig
     installPackageRemovedMessage
     mcpServerType
     mcpServersToConfig

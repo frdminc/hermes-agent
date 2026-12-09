@@ -303,7 +303,24 @@ json.dump(sorted(leaf_paths(DEFAULT_CONFIG)), sys.stdout, indent=2)
               ) "processes must report HERMES_MANAGED=home-manager"
               ++ lib.optional (
                 !lib.hasInfix "hermes-managed" activation
-              ) "activation must write a .managed marker naming the managing system";
+              ) "activation must write a .managed marker naming the managing system"
+              ++ lib.optionals (!pkgs.stdenv.hostPlatform.isDarwin) (
+                let
+                  gwSvc = cfg.systemd.user.services.hermes-agent.Service;
+                  beSvc = cfg.systemd.user.services.hermes-backend.Service;
+                  gwExecStop = gwSvc.ExecStop or "";
+                  gwExecStopPost = gwSvc.ExecStopPost or "";
+                in
+                lib.optional (
+                  !(lib.hasPrefix "-" gwExecStop && lib.hasInfix "-P -m gateway.systemd_stop_mark" gwExecStop)
+                ) "gateway systemd user unit must wire planned-stop ExecStop with -P: ${gwExecStop}"
+                ++ lib.optional (
+                  !(lib.hasPrefix "-" gwExecStopPost && lib.hasInfix "-P -m gateway.cgroup_cleanup" gwExecStopPost)
+                ) "gateway systemd user unit must wire ExecStopPost cgroup cleanup with -P: ${gwExecStopPost}"
+                ++ lib.optional (
+                  (beSvc ? ExecStop) || (beSvc ? ExecStopPost)
+                ) "backend unit must not inherit gateway ExecStop/ExecStopPost hooks"
+              );
           in
           pkgs.runCommand "hermes-home-manager-module" { } (
             if failures != [ ] then
@@ -719,7 +736,23 @@ json.dump(sorted(leaf_paths(DEFAULT_CONFIG)), sys.stdout, indent=2)
               ) "gateway and backend must share one HERMES_HOME"
               ++ lib.optional (
                 !lib.hasInfix "/var/lib/hermes/.hermes/SOUL.md" activation
-              ) "hermesHomeFiles must install into HERMES_HOME";
+              ) "hermesHomeFiles must install into HERMES_HOME"
+              ++ (
+                let
+                  gwStop = units.hermes-agent.serviceConfig.ExecStop or "";
+                  gwStopPost = units.hermes-agent.serviceConfig.ExecStopPost or "";
+                  beCfg = units.hermes-backend.serviceConfig;
+                in
+                lib.optional (
+                  !(lib.hasPrefix "-" gwStop && lib.hasInfix "-P -m gateway.systemd_stop_mark" gwStop)
+                ) "gateway NixOS unit must wire planned-stop ExecStop with -P: ${gwStop}"
+                ++ lib.optional (
+                  !(lib.hasPrefix "-" gwStopPost && lib.hasInfix "-P -m gateway.cgroup_cleanup" gwStopPost)
+                ) "gateway NixOS unit must wire ExecStopPost cgroup cleanup with -P: ${gwStopPost}"
+                ++ lib.optional (
+                  (beCfg ? ExecStop) || (beCfg ? ExecStopPost)
+                ) "backend NixOS unit must not inherit gateway ExecStop/ExecStopPost hooks"
+              );
 
             # You cannot use container mode and the backend together. The
             # module says so with an assertion. Without the assertion it

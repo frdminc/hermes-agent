@@ -42,6 +42,8 @@ concurrency:
 jobs:
   venv-holder-e2e:
     name: venv-holder live E2E (windows-latest)
+    # Larger runners exist only in the NousResearch org; on a fork this would queue 24h and cancel.
+    if: github.repository == 'NousResearch/hermes-agent'
     runs-on: windows-latest-32-core
     timeout-minutes: 25
     steps:

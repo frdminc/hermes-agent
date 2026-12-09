@@ -602,9 +602,12 @@
                 fi
               '';
 
-              serviceConfig = commonServiceConfig // {
-                ExecStart = lib.escapeShellArgs (common.gatewayArgv cfg);
-              };
+              serviceConfig =
+                commonServiceConfig
+                // common.gatewaySystemdStopConfig cfg
+                // {
+                  ExecStart = lib.escapeShellArgs (common.gatewayArgv cfg);
+                };
 
               path = unitPath;
             };

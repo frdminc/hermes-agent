@@ -57,3 +57,36 @@ def test_stop_mark_never_blocks_restart_and_unit_wires_exec_stop(monkeypatch):
     # The cgroup reaper still runs after the main process exits.
     assert "ExecStopPost=-" in unit and "gateway.cgroup_cleanup" in unit
     assert unit.index("systemd_stop_mark") < unit.index("cgroup_cleanup")
+
+
+def test_dash_p_prevents_cwd_gateway_shadowing_on_stop_mark(tmp_path):
+    """Regression for #17: ``python -P -m`` ignores a decoy ``gateway/`` package in cwd."""
+    import subprocess
+    import sys
+
+    decoy = tmp_path / "gateway"
+    decoy.mkdir()
+    (decoy / "__init__.py").write_text("", encoding="utf-8")
+    (decoy / "systemd_stop_mark.py").write_text(
+        'import sys; print("SHADOWED"); sys.exit(42)\n', encoding="utf-8"
+    )
+
+    # Without -P, python -m resolves the decoy gateway/ package in cwd first.
+    unprotected = subprocess.run(
+        [sys.executable, "-m", "gateway.systemd_stop_mark"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert unprotected.returncode == 42
+    assert "SHADOWED" in unprotected.stdout
+
+    # With -P (used by NixOS/Home Manager ExecStop/ExecStopPost), cwd stays off sys.path.
+    isolated = subprocess.run(
+        [sys.executable, "-P", "-m", "gateway.systemd_stop_mark"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert "SHADOWED" not in isolated.stdout
+    assert isolated.returncode != 42

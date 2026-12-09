@@ -3305,9 +3305,14 @@ def _build_service_path_dirs(project_root: Path | None = None) -> list[str]:
 
 
 def _stable_service_working_dir() -> str:
-    """WorkingDirectory that won't disappear under systemd (HERMES_HOME, else PROJECT_ROOT). cwd is
-    irrelevant to ``-m`` resolution, and a pinned transient checkout rots: systemd fails at CHDIR
-    (status=200) before Python loads, so the unit self-heal never runs and Restart=always crash-loops."""
+    """WorkingDirectory that won't disappear under systemd (HERMES_HOME, else PROJECT_ROOT).
+
+    Plain ``python -m`` prepends cwd to ``sys.path`` (so a ``gateway/`` directory in
+    ``WorkingDirectory`` would shadow package imports unless ``-P`` or ``-I`` is passed);
+    generated units rely on ``installation_command`` running Python in isolated mode (``-I``,
+    which implies ``-P``) so cwd stays off ``sys.path``. A pinned transient checkout rots:
+    systemd fails at CHDIR (status=200) before Python loads, so the unit self-heal never runs
+    and Restart=always crash-loops."""
     try:
         home = get_hermes_home()
         if home and Path(home).is_dir():

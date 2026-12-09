@@ -69,7 +69,7 @@ cd ~/.hermes/hermes-agent
 git fetch --unshallow origin; git fetch --unshallow upstream      # seconds each, ~50 MB
 git rev-parse --is-shallow-repository                              # true + one line left in .git/shallow?
 # A leftover boundary whose parents exist locally is stale. Move the file aside, verify, then delete:
-cp .git/shallow /tmp/shallow.bak && mv .git/shallow .git/shallow.disabled
+cp .git/shallow "${TMPDIR:-/tmp}/shallow.bak" && mv .git/shallow .git/shallow.disabled
 git rev-list --objects --missing=print --all | grep -c '^?'        # must print 0
 git fsck --connectivity-only --no-dangling                         # must be clean
 rm .git/shallow.disabled            # only if both passed; otherwise: mv .git/shallow.disabled .git/shallow
@@ -95,7 +95,7 @@ P=$(cow create upstream-merge-$YM --source ~/.hermes/hermes-agent --branch chore
 rm -rf "$P/.venv" "$P/venv"  # copied 3.11 venvs are useless (rebuilt in §5) and make scrub crawl
 $W scrub "$P"; cd "$P"      # removes gitignored secret-like files; add `$W trust "$P"` only for Claude Code sessions
 git rev-parse --is-shallow-repository                # false
-git diff --name-only $(git merge-base main $T) HEAD > /tmp/fork_delta.txt        # fork feature files
+git diff --name-only $(git merge-base main $T) HEAD > "${TMPDIR:-/tmp}/fork_delta.txt"        # fork feature files
 git -c merge.renameLimit=20000 merge --no-commit --no-ff $T; git diff --name-only --diff-filter=U   # conflict list
 ```
 
@@ -217,7 +217,7 @@ Q=$(cow create upstream-pristine-$T --source ~/.hermes/hermes-agent --branch pri
 rm -rf "$Q/.venv" "$Q/venv"; git -C "$Q" checkout -q --detach $T; ln -s "$P/.venv" "$Q/.venv"   # same venv; never a worktree of the live .git
 # ids with spaces/braces: tr '\n' '\0' < ids.txt | xargs -0 nice -n 15 .venv/bin/python -m pytest ...
 # Only ids that fail on merged but pass on pristine are merge-caused. Expect ~90 environmental
-# failures identical on both (web dashboard, update autostash/self-lock, voice, install.sh, /tmp path asserts).
+# failures identical on both (web dashboard, update autostash/self-lock, voice, install.sh, /private/tmp alias asserts).
 # v0.22.2: ~350 environmental at -n 4 on a loaded Mac (also real-`gh` release scripts, termux, connector RPC
 # timing, xdist sys.modules pollution such as a leaked `telegram` MagicMock). Fork-only parametrizations
 # (`[opencode-free]`) do not exist on pristine and pytest aborts the whole run on one unknown id: intersect

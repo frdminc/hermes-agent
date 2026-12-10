@@ -9,13 +9,13 @@
 # commit whose tree is REF's tree plus the ci/base overlay (.github/workflows/
 # ha-test-ref.yml, .github/scripts/, scripts/github-test-ref), with every other
 # .github/workflows/* deleted so upstream paid-runner workflows cannot queue.
-# Pushes to ci/run/<shortsha>-<ts> on github.com/djbclark/hermes-agent only.
+# Pushes to ci/run/<shortsha>-<ts> on github.com/frdminc/hermes-agent only.
 # Two refs run concurrently (2 × 10 shards = free-plan 20-job cap).
 # Exit 0 = infra OK (test failures are reported but do not fail the wrapper
 # unless --strict); exit non-zero on infra failure (push/dispatch/watch).
 set -euo pipefail
 
-repo=djbclark/hermes-agent
+repo=frdminc/hermes-agent
 workflow_ref=ci/base
 remote=origin
 wait=1

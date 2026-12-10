@@ -72,9 +72,32 @@ jobs:
           path: test_durations.json
           key: test-durations-${{ github.run_id }}-s${{ matrix.shard }}
 
+  js-fork-checks:
+    name: JS & TS fork checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout overlay commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Set up locked Node & pnpm toolchain
+        uses: ./.github/actions/setup-pm
+        with:
+          toolchain: node
+
+      - name: Install workspace deps and run JS/TS checks
+        run: |
+          set -euo pipefail
+          node scripts/build/node-deps.mjs --source . --workspace apps/desktop --workspace ui-tui
+          pnpm --dir apps/desktop exec vitest run --project ui --project ui-node src/lib/desktop-slash-commands.test.ts
+          pnpm --dir ui-tui exec vitest run src/__tests__/createSlashHandler.test.ts
+          pnpm --dir apps/desktop exec oxlint src/app/session/hooks/use-prompt-actions/slash.ts src/lib/desktop-slash-commands.test.ts
+
   aggregate:
     name: aggregate results
-    needs: test
+    needs: [test, js-fork-checks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10

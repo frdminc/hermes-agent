@@ -25,16 +25,19 @@ sudo mv "ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl/rg" /usr/local/bin/rg
 rm -rf "$RG_TARBALL" "ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl"
 rg --version
 
-# uv 0.12.13 pinned to match upstream tests.yml (CPython / SQLite story)
-curl -LsSf https://astral.sh/uv/0.12.13/install.sh | sh
+# uv 0.13.5 pinned to match v1.0.0 pm/lock.json
+curl -LsSf https://astral.sh/uv/0.13.5/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 uv --version
 
 # Upstream v0.22+ moved `dev` from an extra to [dependency-groups] and pins Python 3.14
-# (tests.yml: uv sync --locked --python 3.14 --extra all --group dev ...); older trees use the
+# (tests.yml: uv sync --locked --python 3.14 --extra all --group dev --group test ...); older trees use the
 # 3.11 extra layout. Pick by the tree under test. Only extras the tree defines are passed.
 if grep -q '^\[dependency-groups\]' pyproject.toml; then
   py=3.14; dev=(--group dev)
+  if grep -qE '^test = \[' pyproject.toml; then
+    dev+=(--group test)
+  fi
 else
   py=3.11; dev=(--extra dev)
 fi
@@ -54,6 +57,7 @@ echo "BENCHSTEP sqlite wal check"
 echo "BENCHSTEP run_tests workers=${HERMES_TEST_WORKERS:-4} slice=${HERMES_TEST_SLICE:-}"
 # shellcheck disable=SC1091
 source .venv/bin/activate
+export HERMES_PYTHON="$PWD/.venv/bin/python"
 
 cur_slice="${HERMES_TEST_SLICE:-all}"
 slice_args=()

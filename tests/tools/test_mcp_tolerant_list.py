@@ -19,11 +19,11 @@ import pytest
 
 pytest.importorskip("mcp.client.session")
 
-import mcp.types as mcp_types_v1  # noqa: E402
-from mcp.client.session import ClientSession  # noqa: E402
-from pydantic import ValidationError  # noqa: E402
+import mcp.types as mcp_types_v1
+from mcp.client.session import ClientSession
+from pydantic import ValidationError
 
-from tools import mcp_tolerant_list as tolerant  # noqa: E402
+from tools import mcp_tolerant_list as tolerant
 
 needs_mcp2 = pytest.mark.skipif(
     importlib.util.find_spec("mcp_types") is None,
@@ -268,11 +268,11 @@ def test_wrapper_delegates_calls_it_does_not_understand(monkeypatch):
 
 
 def test_mcp_loop_still_installs_the_wrapper():
-    """Upstream merges rewrite mcp_tool_loop; this is the one fork hook it must keep."""
+    """Upstream merges moved mcp_tool_loop into tools.mcp.runtime; keep the fork hook there."""
     import inspect
 
-    from tools import mcp_tool_loop
+    from tools.mcp import runtime as mcp_runtime
 
-    source = inspect.getsource(mcp_tool_loop)
+    source = inspect.getsource(mcp_runtime)
     assert "from tools.mcp_tolerant_list import install_tolerant_list_tools" in source
     assert "install_tolerant_list_tools()" in source

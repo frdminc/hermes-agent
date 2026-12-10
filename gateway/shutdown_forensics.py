@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from gateway.restart import DEFAULT_GATEWAY_CRON_DRAIN_TIMEOUT, resolve_systemd_timeout_stop_sec
+from gateway.restart import DEFAULT_GATEWAY_CRON_DRAIN_TIMEOUT, launchd_job_label, resolve_systemd_timeout_stop_sec
 import contextlib
 
 _SIGNAL_NAME_BY_NUM: dict[int, str] = {
@@ -84,27 +84,28 @@ def snapshot_shutdown_context(received_signal: Any = None) -> dict[str, Any]:
         "signal_num": int(received_signal) if received_signal is not None else None,
         "pid": pid, "ppid": ppid, "parent": _proc_summary(ppid), "self": _proc_summary(pid),
     }
-    # INVOCATION_ID / JOURNAL_STREAM are set by systemd units. Fork: PID 1 is launchd on macOS
-    # and may be systemd, s6, tini or another init on Linux — do not label every PID-1 shutdown
-    # as systemd; record the actual supervisor instead.
+    # INVOCATION_ID / JOURNAL_STREAM are set by systemd units; supervision is read from what the
+    # supervisor stamps (systemd: INVOCATION_ID / JOURNAL_STREAM; launchd: ai.hermes.* job label or
+    # fork LaunchAgent XPC_SERVICE_NAME), never bare ppid==1 (#103236).
     for ctx_key, env_key in (("systemd_invocation_id", "INVOCATION_ID"),
                              ("systemd_journal_stream", "JOURNAL_STREAM")):
         if os.environ.get(env_key):
             ctx[ctx_key] = os.environ[env_key]
-    xpc_service_name = os.environ.get("XPC_SERVICE_NAME")
     under_systemd = bool(os.environ.get("INVOCATION_ID") or os.environ.get("JOURNAL_STREAM"))
+    xpc_service_name = os.environ.get("XPC_SERVICE_NAME")
     if under_systemd:
         supervisor = "systemd"
-    elif sys.platform == "darwin" and (ppid == 1 or xpc_service_name not in (None, "", "0")):
+    elif launchd_job_label() or (
+        sys.platform == "darwin" and xpc_service_name not in (None, "", "0")
+        and not xpc_service_name.startswith("application.")
+    ):
         supervisor = "launchd"
         if xpc_service_name not in (None, "", "0"):
             ctx["launchd_service_name"] = xpc_service_name
-    elif ppid == 1:
-        supervisor = "pid1"
     else:
         supervisor = "none"
-    ctx["supervisor"] = supervisor
     ctx["under_systemd"] = under_systemd
+    ctx["supervisor"] = supervisor
     # High load points at "something crushing the box" rather than an external killer.
     with contextlib.suppress(OSError, AttributeError):
         ctx["loadavg_1m"] = os.getloadavg()[0]
@@ -175,6 +176,7 @@ def spawn_async_diagnostic(log_path: Path, signal_name: str, *,
     try:  # start_new_session: outlive systemd killing our cgroup (KillMode=control-group) to flush
         return subprocess.Popen(
             [*bound, "bash", "-c", script], stdout=fd,
+            # detached-spawn: ok — forensics dump runs while the gateway dies; bounded by timeout(1)
             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
             close_fds=True).pid
     except OSError:
@@ -198,8 +200,8 @@ def format_context_for_log(ctx: dict[str, Any]) -> str:
         extras.append(f"tracer_pid={ctx['tracer_pid']}")
     extras_str = (" " + " ".join(extras)) if extras else ""
     return (
-        f"signal={ctx.get('signal', '?')} "
-        f"supervisor={ctx.get('supervisor') or ('systemd' if ctx.get('under_systemd') else 'none')} "
+        f"signal={ctx.get('signal', '?')} under_systemd={'yes' if ctx.get('under_systemd') else 'no'} "
+        f"supervisor={ctx.get('supervisor') or '?'} "
         f"parent_pid={parent.get('pid') or '?'} parent_name={parent.get('name') or '?'} "
         f"loadavg_1m={load_str}{extras_str}"
     )

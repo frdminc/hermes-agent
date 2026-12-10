@@ -434,7 +434,7 @@ class TestAutoMigrationOnFirstOpen:
     def test_write_approval_list_pending_sees_migrated_records(self, hermes_home):
         """/memory pending is backed by write_approval.list_pending('memory'),
         which must see records that only existed as legacy JSON on disk."""
-        from tools import write_approval as wa
+        from approval import write_approval as wa
 
         _write_approval_file(hermes_home, "legacy-appr.json", legacy_id="legacy-appr",
                               content="visible via /memory pending")

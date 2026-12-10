@@ -302,10 +302,8 @@ class TestQueueCap:
         unresolved backlog, not lifetime history."""
         import tools.memory_pending_queue as pq
 
-        recs = [
+        for i in range(2):
             pq.enqueue("overflow", "add", "memory", _payload(content=f"c{i}"), cap=2)
-            for i in range(2)
-        ]
         with pytest.raises(pq.QueueFullError):
             pq.enqueue("overflow", "add", "memory", _payload(content="blocked"), cap=2)
 

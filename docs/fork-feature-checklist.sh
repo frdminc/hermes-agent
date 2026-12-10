@@ -23,7 +23,7 @@ hermes_cli/update_cmd_fleet.py|_restart_foreign_launchd_gateway(f_label, f_domai
 gateway/run_shutdown.py|should_restart_after_signal()
 gateway/restart.py|def should_restart_after_signal
 tools/mcp_tolerant_list.py|def install_tolerant_list_tools
-tools/mcp_tool_loop.py|install_tolerant_list_tools()
+tools/mcp/runtime.py|install_tolerant_list_tools()
 plugins/platforms/telegram/adapter.py|def _register_clipboard_copy
 plugins/platforms/telegram/adapter.py|"cc:"
 plugins/platforms/telegram/adapter.py|interactive_resume = False
@@ -36,8 +36,8 @@ tools/memory_capacity_guard.py|def apply_with_capacity
 tools/memory_capacity_guard.py|MEMORY_QUEUE_PCT
 tools/memory_capacity_guard.py|class GuardedMemoryStore
 tools/memory_tool.py|GuardedMemoryStore as MemoryStore
-tools/memory_tool.py|store.entries_for_read(target),  # FORK(memory-capacity-guard)
-tools/write_approval.py|_pq.enqueue(
+tools/memory_tool.py|getattr(store, "entries_for_read", store._entries_for)(target)
+approval/write_approval.py|_pq.enqueue(
 agent/moa_loop.py|_record_reference_cooldown
 hermes_cli/models_validate.py|_validate_discovery_disabled
 hermes_cli/runtime_provider_custom.py|"x-api-key"
@@ -59,7 +59,10 @@ agent/reasoning_params.py|"cline.bot"
 gateway/shutdown_forensics.py|ctx["supervisor"]
 hermes_cli/web_server_config.py|def _stringify_unsafe_ints
 acp_adapter/server.py|custom
-tools/mcp_tool.py|_MCP_HTTP_AVAILABLE
+acp_adapter/server.py|stop_reason = "cancelled" if cancelled else "refusal" if failed else "end_turn"
+tools/mcp/connection.py|streamable_http_client = http_mod.streamable_http_client
+gateway/session_commands.py|'aiuse'
+gateway/session_commands.py|'clinepass'
 apps/desktop/src/lib/desktop-slash-commands.ts|AIUSE_SLASH_TIMEOUT_MS
 apps/desktop/src/app/session/hooks/use-prompt-actions/slash.ts|timeoutMs: surface?.kind === 'exec'
 tui_gateway/methods_slash.py|aiuse

@@ -131,7 +131,7 @@ class TestSendClipboardButtonAttachment:
             assert "reply_markup" not in kwargs or kwargs["reply_markup"] is None
         assert sent[-1]["reply_markup"] is not None
         assert len(adapter._clipboard_copy_state) == 1
-        token, entry = next(iter(adapter._clipboard_copy_state.items()))
+        _token, entry = next(iter(adapter._clipboard_copy_state.items()))
         assert entry["text"] == original
         assert entry["chat_id"] == "12345"
 
@@ -401,7 +401,7 @@ class TestOtherCallbacksUnaffected:
         query = _query("ea:once:5")
 
         with patch.dict(os.environ, ALLOW_ALL, clear=False), \
-             patch("tools.approval.resolve_gateway_approval", return_value=1):
+             patch("approval.gate.resolve_gateway_approval", return_value=1):
             await adapter._handle_callback_query(_update_for(query), MagicMock())
 
         assert 5 not in adapter._approval_state

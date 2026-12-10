@@ -227,7 +227,7 @@ def _connection():
     # since v2026.9.14 nothing else restricts it, so this module secures its own directory.
     _restrict_permissions(path.parent, is_dir=True)
 
-    from hermes_state import apply_wal_with_fallback, preflight_db_writability
+    from sqlite_support import apply_wal_with_fallback, preflight_db_writability
 
     preflight_db_writability(path, db_label="memory_pending.db")
 
@@ -273,7 +273,7 @@ def _connection():
 # Hashing helpers
 # ---------------------------------------------------------------------------
 
-def content_hash(kind: str, action: str, target: str, payload: Dict[str, Any]) -> str:
+def content_hash(kind: str, action: str, target: str, payload: dict[str, Any]) -> str:
     """Deterministic idempotency key for one logical operation.
 
     Two enqueue calls with identical (kind, action, target, payload) hash
@@ -300,7 +300,7 @@ def content_snapshot_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def is_stale(record: Dict[str, Any], current_hash: Optional[str]) -> bool:
+def is_stale(record: dict[str, Any], current_hash: Optional[str]) -> bool:
     """True when a replace/remove record's snapshot no longer matches reality.
 
     A record with no ``expected_previous_hash`` (pure appends, which never
@@ -316,7 +316,7 @@ def is_stale(record: Dict[str, Any], current_hash: Optional[str]) -> bool:
 # Row <-> record
 # ---------------------------------------------------------------------------
 
-def _row_to_record(row: sqlite3.Row) -> Dict[str, Any]:
+def _row_to_record(row: sqlite3.Row) -> dict[str, Any]:
     rec = dict(row)
     try:
         rec["payload"] = json.loads(rec["payload"]) if rec.get("payload") else {}
@@ -333,13 +333,13 @@ def enqueue(
     kind: str,
     action: str,
     target: str,
-    payload: Dict[str, Any],
+    payload: dict[str, Any],
     *,
     summary: str = "",
     origin: str = "foreground",
     expected_previous_hash: Optional[str] = None,
     cap: int = DEFAULT_QUEUE_CAP,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Durably enqueue one operation. Idempotent on (kind, action, target, payload).
 
     Returns the record dict (existing one if this was a duplicate of an
@@ -401,14 +401,14 @@ def import_legacy(
     kind: str,
     action: str,
     target: str,
-    payload: Dict[str, Any],
+    payload: dict[str, Any],
     *,
     summary: str = "",
     origin: str = "foreground",
     expected_previous_hash: Optional[str] = None,
     created_at: Optional[float] = None,
     cap: int = DEFAULT_QUEUE_CAP,
-) -> "tuple[Dict[str, Any], bool]":
+) -> tuple[dict[str, Any], bool]:
     """Idempotently import one pre-existing legacy JSON pending record.
 
     Used only by :mod:`tools.memory_pending_migration` to fold the old
@@ -498,7 +498,7 @@ def import_legacy(
 # Read
 # ---------------------------------------------------------------------------
 
-def get(record_id: str) -> Optional[Dict[str, Any]]:
+def get(record_id: str) -> Optional[dict[str, Any]]:
     with _connection() as conn:
         row = conn.execute(
             "SELECT * FROM pending_ops WHERE id=?", (record_id,)
@@ -506,7 +506,7 @@ def get(record_id: str) -> Optional[Dict[str, Any]]:
         return _row_to_record(row) if row is not None else None
 
 
-def list_all(*, kind: Optional[str] = None, status: Optional[str] = None) -> List[Dict[str, Any]]:
+def list_all(*, kind: Optional[str] = None, status: Optional[str] = None) -> list[dict[str, Any]]:
     """All records (including terminal done/dead), oldest first."""
     clauses, params = [], []
     if kind is not None:
@@ -523,10 +523,10 @@ def list_all(*, kind: Optional[str] = None, status: Optional[str] = None) -> Lis
         return [_row_to_record(r) for r in rows]
 
 
-def list_active(*, kind: Optional[str] = None) -> List[Dict[str, Any]]:
+def list_active(*, kind: Optional[str] = None) -> list[dict[str, Any]]:
     """Records still awaiting resolution (pending/processing/failed), oldest first."""
     clauses = ["status IN (?,?,?)"]
-    params: List[Any] = [STATUS_PENDING, STATUS_PROCESSING, STATUS_FAILED]
+    params: list[Any] = [STATUS_PENDING, STATUS_PROCESSING, STATUS_FAILED]
     if kind is not None:
         clauses.append("kind=?")
         params.append(kind)
@@ -540,7 +540,7 @@ def list_active(*, kind: Optional[str] = None) -> List[Dict[str, Any]]:
 
 def count_active(*, kind: Optional[str] = None) -> int:
     clauses = ["status IN (?,?,?)"]
-    params: List[Any] = [STATUS_PENDING, STATUS_PROCESSING, STATUS_FAILED]
+    params: list[Any] = [STATUS_PENDING, STATUS_PROCESSING, STATUS_FAILED]
     if kind is not None:
         clauses.append("kind=?")
         params.append(kind)
@@ -582,7 +582,7 @@ def claim_next(
     *,
     kind: Optional[str] = None,
     lease_seconds: float = DEFAULT_LEASE_SECONDS,
-) -> Optional[Dict[str, Any]]:
+) -> Optional[dict[str, Any]]:
     """Atomically claim the oldest available record for ``owner``.
 
     "Available" means ``pending``, ``failed`` records whose retry delay has
@@ -596,7 +596,7 @@ def claim_next(
         "(status=? AND (next_attempt_at IS NULL OR next_attempt_at<=?)) "
         "OR (status=? AND (lease_expires_at IS NULL OR lease_expires_at<?))"
     ]
-    params: List[Any] = [STATUS_PENDING, now, STATUS_PROCESSING, now]
+    params: list[Any] = [STATUS_PENDING, now, STATUS_PROCESSING, now]
     if kind is not None:
         clauses = [f"({c})" for c in clauses]
         where = f"({' OR '.join(clauses)}) AND kind=?"
@@ -732,7 +732,7 @@ def record_eviction(
     *,
     evicted_by_id: Optional[str] = None,
     reason: str = "capacity",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Durably archive one entry evicted from a bounded memory store.
 
     Never overwrites or deletes -- each call inserts a new row, so the same
@@ -761,7 +761,7 @@ def record_eviction(
     }
 
 
-def list_evictions(*, target: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
+def list_evictions(*, target: Optional[str] = None, limit: int = 200) -> list[dict[str, Any]]:
     """Most recent evicted entries first, optionally filtered by target.
 
     Bounded by ``limit`` -- this is an audit/recovery surface, not something

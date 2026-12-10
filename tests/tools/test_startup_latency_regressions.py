@@ -4,7 +4,7 @@ non-blocking banner update check.
 These pin the CLI cold-start contract established in the sub-400ms pass:
 - check_fn availability probes must not import the OpenAI SDK or build
   real HTTP clients (aux_probe_mode).
-- tools/mcp_tool must not import the `mcp` SDK at module import time.
+- tools/mcp/client must not import the `mcp` SDK at module import time.
 - build_welcome_banner must not block on the update-check prefetch.
 """
 
@@ -103,12 +103,12 @@ class TestVisionCheckUsesProbeMode:
 
 class TestLazyMcpSdk:
     def test_module_import_does_not_import_mcp_sdk(self):
-        """Importing tools.mcp_tool must not pull in the `mcp` package."""
+        """Importing tools.mcp.connection must not pull in the `mcp` package."""
         import subprocess
 
         code = (
             "import sys; sys.modules.pop('mcp', None); "
-            "import tools.mcp_tool; "
+            "import tools.mcp.connection; "
             "assert 'mcp' not in sys.modules, 'mcp imported eagerly'; "
             "print('ok')"
         )
@@ -122,7 +122,7 @@ class TestLazyMcpSdk:
 
     def test_lazy_symbol_getattr_resolves_via_ensure(self):
         import importlib.util
-        from tools import mcp_tool
+        from tools.mcp import connection as mcp_tool
 
         if importlib.util.find_spec("mcp") is None:
             pytest.skip("mcp SDK not installed")
@@ -130,117 +130,122 @@ class TestLazyMcpSdk:
         # original) must materialize the symbol instead of AttributeError.
         assert mcp_tool.StdioServerParameters is not None
 
-    def test_parallel_ensure_does_not_skip_http_when_clientsession_appears(self):
-        """Waiters must not treat a mid-import ClientSession as 'SDK ready'.
-
-        Unlocked `ClientSession is not None` made HTTP MCP servers raise
-        "Upgrade the mcp package to get HTTP support" while a sibling was
-        still importing streamable_http — the package was already installed.
-        """
+    def test_parallel_ensure_binds_http_transport_together_with_clientsession(self):
+        """Concurrent callers must wait for streamable_http_client as well as ClientSession."""
         import importlib.util
-        from tools import mcp_tool
+        from tools.mcp import connection as mcp_conn
 
         if importlib.util.find_spec("mcp") is None:
             pytest.skip("mcp SDK not installed")
         if importlib.util.find_spec("mcp.client.streamable_http") is None:
             pytest.skip("mcp HTTP extra not installed")
 
-        mcp_tool._MCP_SDK_IMPORT_ATTEMPTED = False
-        mcp_tool.ClientSession = None
-        mcp_tool.stdio_client = None
-        mcp_tool._MCP_HTTP_AVAILABLE = False
-        mcp_tool._MCP_NEW_HTTP = False
-        mcp_tool._MCP_LEGACY_HTTP = False
+        mcp_conn._MCP_SDK_IMPORT_ATTEMPTED = False
+        mcp_conn.ClientSession = None
+        mcp_conn.stdio_client = None
+        mcp_conn.streamable_http_client = None
+        mcp_conn.sse_client = None
+        mcp_conn._MCP_SDK_PROBED_SESSION = None
 
-        original_import = mcp_tool._import_sdk_names
-        bound_clientsession = threading.Event()
+        original_import = mcp_conn._import_with_deadlock_retry
+        imported_mcp = threading.Event()
 
-        def slow_import(module, names, missing_msg=None):
-            result = original_import(module, names, missing_msg)
-            if module == "mcp" and "ClientSession" in names:
-                bound_clientsession.set()
+        def slow_import(module_name):
+            result = original_import(module_name)
+            if module_name == "mcp":
+                imported_mcp.set()
                 time.sleep(0.2)
             return result
 
         http_seen = []
 
         def waiter():
-            bound_clientsession.wait(timeout=2)
-            mcp_tool._ensure_mcp_sdk()
-            http_seen.append(mcp_tool._MCP_HTTP_AVAILABLE)
+            imported_mcp.wait(timeout=2)
+            mcp_conn._ensure_mcp_sdk()
+            http_seen.append(mcp_conn.streamable_http_client is not None)
 
         t = threading.Thread(target=waiter)
-        with patch.object(mcp_tool, "_import_sdk_names", slow_import):
+        with patch.object(mcp_conn, "_import_with_deadlock_retry", slow_import):
             t.start()
-            assert mcp_tool._ensure_mcp_sdk() is True
+            assert mcp_conn._ensure_mcp_sdk() is True
             t.join(timeout=3)
         assert not t.is_alive()
-        assert mcp_tool._MCP_HTTP_AVAILABLE is True
+        assert mcp_conn.streamable_http_client is not None
         assert http_seen == [True]
-        # Leave the module in the post-ensure state later tests expect.
-        mcp_tool._MCP_SDK_IMPORT_ATTEMPTED = False
-        mcp_tool.ClientSession = None
-        assert mcp_tool._ensure_mcp_sdk() is True
 
     def test_prebound_clientsession_still_probes_http(self):
         """If ClientSession is already bound (e.g. by a mock before mcp was loaded),
-        _ensure_mcp_sdk should still probe for the optional HTTP transports."""
+        _ensure_mcp_sdk should still bind streamable_http_client."""
         import importlib.util
-        from tools import mcp_tool
+        from tools.mcp import connection as mcp_conn
 
         if importlib.util.find_spec("mcp") is None:
             pytest.skip("mcp SDK not installed")
         if importlib.util.find_spec("mcp.client.streamable_http") is None:
             pytest.skip("mcp HTTP extra not installed")
 
-        mcp_tool._MCP_SDK_IMPORT_ATTEMPTED = False
-        mcp_tool._MCP_HTTP_AVAILABLE = False
-        mcp_tool.ClientSession = object()  # pre-bind
+        mcp_conn._MCP_SDK_IMPORT_ATTEMPTED = False
+        mcp_conn.streamable_http_client = None
+        sentinel = object()
+        mcp_conn.ClientSession = sentinel  # pre-bind
 
         try:
-            assert mcp_tool._ensure_mcp_sdk() is True
-            assert mcp_tool._MCP_HTTP_AVAILABLE is True
+            assert mcp_conn._ensure_mcp_sdk() is True
+            assert mcp_conn.ClientSession is sentinel
+            assert mcp_conn.streamable_http_client is not None
         finally:
-            mcp_tool._MCP_SDK_IMPORT_ATTEMPTED = False
-            mcp_tool.ClientSession = None
-            mcp_tool._ensure_mcp_sdk()
+            mcp_conn._MCP_SDK_IMPORT_ATTEMPTED = False
+            mcp_conn.ClientSession = None
+            mcp_conn._ensure_mcp_sdk()
 
     @pytest.mark.asyncio
-    async def test_run_http_last_chance_import(self):
-        """If _MCP_HTTP_AVAILABLE is False because HTTP was installed after the gateway
-        started, _run_http should probe it one last time before raising."""
+    async def test_run_http_loads_streamable_http_via_ensure_mcp_sdk(self):
+        """MCPServerTask._run_http calls _ensure_mcp_sdk() to bind streamable_http_client."""
         import importlib.util
-        from tools import mcp_tool
-        from tools.mcp_tool_transport import MCPServerTransportMixin
+        from contextlib import asynccontextmanager
+        from tools.mcp import connection as mcp_conn
 
         if importlib.util.find_spec("mcp") is None:
             pytest.skip("mcp SDK not installed")
         if importlib.util.find_spec("mcp.client.streamable_http") is None:
             pytest.skip("mcp HTTP extra not installed")
 
-        class DummyServer(MCPServerTransportMixin):
-            name = "dummy"
+        class DummyServer(mcp_conn.MCPServerTask):
             def __init__(self):
-                pass
+                self.name = "dummy"
+                self._config = {"url": "http://localhost", "connect_timeout": 1}
+                self._sse_fallback = False
+                self._ever_connected = False
+                self._auth_type = None
+                self._http_rejection = {}
+                self._sends_header_credentials = False
+                self.initialize_result = None
+
+            def _build_oauth_auth(self, url, config):
+                return None
+
+            @asynccontextmanager
+            async def _fake_cm(self):
+                yield "streams"
+
+            def _streamable_http_transport(self, *args, **kwargs):
+                return self._fake_cm()
+
             async def _serve_transport(self, transport_cm, label, connect_timeout):
-                return "served"
+                return f"served:{label}:{mcp_conn.streamable_http_client is not None}"
 
         server = DummyServer()
-        server._sse_fallback = False
-        server._ever_connected = False
-        server._auth_type = None
-
-        mcp_tool._MCP_SDK_IMPORT_ATTEMPTED = True
-        mcp_tool._MCP_HTTP_AVAILABLE = False
+        mcp_conn._MCP_SDK_IMPORT_ATTEMPTED = False
+        mcp_conn.streamable_http_client = None
 
         try:
             result = await server._run_http({"url": "http://localhost", "connect_timeout": 1})
-            assert result == "served"
-            assert mcp_tool._MCP_HTTP_AVAILABLE is True
+            assert result == "served:HTTP:True"
+            assert mcp_conn.streamable_http_client is not None
         finally:
-            mcp_tool._MCP_SDK_IMPORT_ATTEMPTED = False
-            mcp_tool.ClientSession = None
-            mcp_tool._ensure_mcp_sdk()
+            mcp_conn._MCP_SDK_IMPORT_ATTEMPTED = False
+            mcp_conn.ClientSession = None
+            mcp_conn._ensure_mcp_sdk()
 
 
 class TestBannerUpdateCheckNonBlocking:

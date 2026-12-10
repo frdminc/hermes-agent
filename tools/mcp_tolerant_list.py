@@ -131,8 +131,8 @@ def install_tolerant_list_tools() -> None:
                 pass
             return result
 
-        setattr(_tolerant_list_tools, "_hermes_tolerant", True)
-        setattr(_tolerant_list_tools, "_hermes_orig", _orig_list_tools)
+        _tolerant_list_tools._hermes_tolerant = True
+        _tolerant_list_tools._hermes_orig = _orig_list_tools
         ClientSession.list_tools = _tolerant_list_tools  # type: ignore[method-assign]
         _TOLERANT_LIST_TOOLS_PATCHED = True
         logger.info("installed tolerant list_tools wrapper (skips malformed tool schemas)")

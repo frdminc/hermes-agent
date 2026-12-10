@@ -8,10 +8,10 @@ import logging
 from pathlib import Path
 from typing import List, Optional
 
+from approval import write_approval as wa
 from tools import memory_pending_queue as pq
 from tools import memory_pending_migration as mpm
 from tools import memory_projection as mp
-from tools import write_approval as wa
 from tools.memory_tool import get_memory_dir
 
 logger = logging.getLogger(__name__)
@@ -155,7 +155,7 @@ def _apply_one(subsystem: str, rec, memory_store):
             result = apply_memory_pending(payload, memory_store)
         else:
             from tools.skill_manager_tool import apply_skill_pending
-            result = json.loads(apply_skill_pending(payload))
+            result = json.loads(apply_skill_pending(payload, origin=rec.get("origin", "foreground")))
         return bool(result.get("success")), result.get("error", ""), result
     except Exception as e:
         return False, str(e), {}
@@ -201,7 +201,8 @@ def _set_approval(subsystem: str, rest: list[str], set_mode_fn) -> str:
         return (f"To change the {subsystem} approval gate, run:\n"
                 f"  hermes config set {subsystem}.write_approval {val}")
     try:
-        set_mode_fn(enabled)
+        if set_mode_fn(enabled) is False:  # the setter already said why
+            return f"{subsystem}.write_approval was not changed."
     except Exception as e:
         return f"Failed to set {subsystem}.write_approval: {e}"
     return f"{subsystem}.write_approval set to '{'on' if enabled else 'off'}'."
@@ -306,7 +307,7 @@ def _import_fallback() -> str:
     imported = 0
     failed = 0
     try:
-        with open(fallback, encoding="utf-8") as f:
+        with open(fallback, encoding="utf-8-sig") as f:
             for line in f:
                 line = line.strip()
                 if not line:

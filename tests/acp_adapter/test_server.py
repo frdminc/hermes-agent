@@ -19,6 +19,7 @@ from acp.schema import (
     SetSessionConfigOptionResponse,
     SessionInfo,
     TextContentBlock,
+    AgentMessageChunk,
     ToolCallProgress,
     ToolCallStart,
     UsageUpdate,
@@ -365,6 +366,82 @@ class TestPrompt:
         assert resp.stop_reason == "refusal"
 
     @pytest.mark.asyncio
+    async def test_failed_turn_surfaces_error_after_partial_stream_and_refuses(self, agent, mock_manager):
+        """A failed turn must not look successful to the ACP client.
+
+        If any content already streamed, _finish_turn used to suppress the
+        terminal diagnostic and return end_turn, so result["failed"] looked
+        like a normal completion. Always emit the diagnostic and return
+        refusal. Ported from coldcrippy's fix in #105456.
+        """
+        resp = await agent.new_session(cwd=".")
+        state = mock_manager.get_session(resp.session_id)
+        state.agent.model = "test-model"
+        state.agent.provider = "openai-codex"
+        result = {
+            "final_response": "Authentication expired; renew this account and retry.",
+            "messages": [],
+            "failed": True,
+            "failure_reason": "auth",
+        }
+        state.agent.run_conversation.return_value = result
+
+        mock_conn = MagicMock(spec=acp.Client)
+        mock_conn.session_update = AsyncMock()
+        agent._conn = mock_conn
+
+        response = await agent._finish_turn(
+            state, resp.session_id, mock_conn, result,
+            state.agent.session_id, streamed_message=True,
+        )
+
+        assert response.stop_reason == "refusal"
+        updates = [
+            call.kwargs.get("update", call.args[1] if len(call.args) > 1 else None)
+            for call in mock_conn.session_update.await_args_list
+        ]
+        assert any(
+            isinstance(update, AgentMessageChunk)
+            and update.content.text == "Authentication expired; renew this account and retry."
+            for update in updates
+        )
+
+    @pytest.mark.asyncio
+    async def test_failed_turn_preserves_cancelled_precedence(self, agent, mock_manager):
+        """cancelled still wins over refusal when the session was cancelled."""
+        resp = await agent.new_session(cwd=".")
+        state = mock_manager.get_session(resp.session_id)
+        state.agent.model = "test-model"
+        state.agent.provider = "openrouter"
+        state.cancel_event.set()
+        result = {
+            "final_response": "Provider said: HTTP 404: model: big-pickle",
+            "messages": [],
+            "failed": True,
+            "failure_reason": "server_error",
+        }
+
+        mock_conn = MagicMock(spec=acp.Client)
+        mock_conn.session_update = AsyncMock()
+        agent._conn = mock_conn
+
+        response = await agent._finish_turn(
+            state, resp.session_id, mock_conn, result,
+            state.agent.session_id, streamed_message=True,
+        )
+
+        assert response.stop_reason == "cancelled"
+        updates = [
+            call.kwargs.get("update", call.args[1] if len(call.args) > 1 else None)
+            for call in mock_conn.session_update.await_args_list
+        ]
+        assert any(
+            isinstance(update, AgentMessageChunk)
+            and update.content.text == "Provider said: HTTP 404: model: big-pickle"
+            for update in updates
+        )
+
+    @pytest.mark.asyncio
     async def test_prompt_binds_session_id_into_subprocess_env(self, agent, mock_manager):
         """The ACP prompt path must bridge the session id into child subprocesses.
 
@@ -374,7 +451,7 @@ class TestPrompt:
         is authoritative — so ``_make_run_env`` handed child subprocesses an
         empty ``HERMES_SESSION_ID`` instead of the session's own id.
         """
-        from tools.environments.local import _make_run_env
+        from terminal_backends.local import _make_run_env
 
         resp = await agent.new_session(cwd=".")
         state = mock_manager.get_session(resp.session_id)
@@ -550,11 +627,11 @@ class TestSlashCommands:
         state.agent.compression_enabled = True
         state.agent._cached_system_prompt = "system"
         state.agent.tools = None
-        original_session_db = object()
-        state.agent._session_db = original_session_db
+        original_session_db, original_persistence = object(), object()
+        state.agent._session_db, state.agent.persistence = original_session_db, original_persistence
 
         def _compress_context(messages, system_prompt, *, approx_tokens, task_id, force, **kwargs):
-            assert state.agent._session_db is None
+            assert state.agent._session_db is None and state.agent.persistence is None
             assert messages == state.history
             assert system_prompt == "system"
             assert approx_tokens == 40
@@ -577,6 +654,7 @@ class TestSlashCommands:
         assert "~40 -> ~12 tokens" in result
         assert state.history == [{"role": "user", "content": "summary"}]
         assert state.agent._session_db is original_session_db
+        assert state.agent.persistence is original_persistence
         state.agent._compress_context.assert_called_once_with(
             [
                 {"role": "user", "content": "one"},
@@ -661,8 +739,8 @@ class TestRegisterSessionMcpServers:
             pinned_cwd["value"] = resolve_context_cwd()  # the stdio default cwd reads this pin
             return ["mcp_test_server_tool1"]
 
-        with patch("tools.mcp_tool_discovery.register_mcp_servers", side_effect=capture_register), \
-             patch("model_tools.get_tool_definitions", return_value=[]):
+        with patch("tools.mcp.manager.register_mcp_servers", side_effect=capture_register), \
+             patch("tools.schemas.get_tool_definitions", return_value=[]):
             await agent._register_session_mcp_servers(state, [server])
 
         assert "test-server" in registered_config
@@ -704,8 +782,8 @@ class TestRegisterSessionMcpServers:
             {"function": {"name": "terminal"}},
         ]
 
-        with patch("tools.mcp_tool_discovery.register_mcp_servers", return_value=["mcp_srv_search"]), \
-             patch("model_tools.get_tool_definitions", return_value=fake_tools) as mock_defs:
+        with patch("tools.mcp.manager.register_mcp_servers", return_value=["mcp_srv_search"]), \
+             patch("tools.schemas.get_tool_definitions", return_value=fake_tools) as mock_defs:
             await agent._register_session_mcp_servers(state, [server])
 
         mock_defs.assert_called_once_with(
@@ -745,7 +823,7 @@ class TestRegisterSessionMcpServers:
             env=[],
         )
 
-        with patch("tools.mcp_tool_discovery.register_mcp_servers", side_effect=RuntimeError("boom")):
+        with patch("tools.mcp.manager.register_mcp_servers", side_effect=RuntimeError("boom")):
             # Should not raise
             await agent._register_session_mcp_servers(state, [server])
 

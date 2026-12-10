@@ -45,7 +45,7 @@ def test_policy_error_is_actionable():
 
 
 def test_runtime_provider_blocks_paid_zen_default(monkeypatch):
-    import hermes_cli.runtime_provider as runtime_provider
+    from hermes_cli import runtime_provider
 
     monkeypatch.setattr(
         runtime_provider,
@@ -68,7 +68,7 @@ def test_runtime_provider_blocks_paid_zen_default(monkeypatch):
 
 
 def test_runtime_provider_allows_explicit_paid_override(monkeypatch):
-    import hermes_cli.runtime_provider as runtime_provider
+    from hermes_cli import runtime_provider
 
     monkeypatch.setattr(
         runtime_provider,

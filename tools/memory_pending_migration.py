@@ -116,13 +116,13 @@ def _coerce_created_at(raw: Any, path: Path) -> float:
         return time.time()
 
 
-def _migrate_overflow_file(path: Path, pq, *, cap: int) -> Dict[str, Any]:
+def _migrate_overflow_file(path: Path, pq, *, cap: int) -> dict[str, Any]:
     # Another concurrent migrator may have imported and archived this path
     # after the caller enumerated it. That is successful idempotent work.
     if not path.exists():
         return {"file": str(path), "ok": True, "inserted": False, "already_archived": True}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as e:
         return {"file": str(path), "ok": False, "error": f"malformed JSON: {e}"}
 
@@ -136,7 +136,7 @@ def _migrate_overflow_file(path: Path, pq, *, cap: int) -> Dict[str, Any]:
 
     if len(operations) > 1:
         action = "batch"
-        payload: Dict[str, Any] = {"action": "batch", "target": target, "operations": operations}
+        payload: dict[str, Any] = {"action": "batch", "target": target, "operations": operations}
     else:
         op = operations[0]
         if not isinstance(op, dict) or not op.get("action"):
@@ -171,13 +171,13 @@ def _migrate_overflow_file(path: Path, pq, *, cap: int) -> Dict[str, Any]:
     return {"file": str(path), "ok": True, "id": record["id"], "inserted": inserted}
 
 
-def _migrate_approval_file(path: Path, pq, *, cap: int) -> Dict[str, Any]:
+def _migrate_approval_file(path: Path, pq, *, cap: int) -> dict[str, Any]:
     # Another concurrent migrator may have imported and archived this path
     # after the caller enumerated it. That is successful idempotent work.
     if not path.exists():
         return {"file": str(path), "ok": True, "inserted": False, "already_archived": True}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as e:
         return {"file": str(path), "ok": False, "error": f"malformed JSON: {e}"}
 
@@ -216,7 +216,7 @@ def _migrate_approval_file(path: Path, pq, *, cap: int) -> Dict[str, Any]:
     return {"file": str(path), "ok": True, "id": record["id"], "inserted": inserted}
 
 
-def migrate_legacy_pending(*, cap: Optional[int] = None) -> Dict[str, Any]:
+def migrate_legacy_pending(*, cap: Optional[int] = None) -> dict[str, Any]:
     """Import any pre-existing legacy JSON pending files into the SQLite journal.
 
     Safe to call repeatedly (idempotent) and safe under concurrent callers.
@@ -238,7 +238,7 @@ def migrate_legacy_pending(*, cap: Optional[int] = None) -> Dict[str, Any]:
 
         effective_cap = pq.DEFAULT_QUEUE_CAP if cap is None else cap
 
-        jobs: List[tuple] = []
+        jobs: list[tuple] = []
         for d, migrate_fn in (
             (legacy_overflow_dir(), _migrate_overflow_file),
             (legacy_approval_dir(), _migrate_approval_file),
@@ -248,7 +248,7 @@ def migrate_legacy_pending(*, cap: Optional[int] = None) -> Dict[str, Any]:
             for path in sorted(d.glob("*.json")):
                 jobs.append((path, migrate_fn))
 
-        results: List[Dict[str, Any]] = [
+        results: list[dict[str, Any]] = [
             migrate_fn(path, pq, cap=effective_cap) for path, migrate_fn in jobs
         ]
 

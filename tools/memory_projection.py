@@ -78,7 +78,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_STALE_AFTER_SECONDS = 3600.0
 
 
-def _overflow_siblings(record: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _overflow_siblings(record: dict[str, Any]) -> list[dict[str, Any]]:
     """Other overflow writes on the same target that can change the snapshot.
 
     Includes still-active siblings and siblings marked done after this
@@ -87,19 +87,17 @@ def _overflow_siblings(record: Dict[str, Any]) -> List[Dict[str, Any]]:
     rec_id = record.get("id")
     target = record.get("target")
     queued_at = record.get("created_at") or 0.0
-    siblings: List[Dict[str, Any]] = []
+    siblings: list[dict[str, Any]] = []
     for other in pq.list_all(kind=pq.KIND_OVERFLOW):
         if other.get("id") == rec_id or other.get("target") != target:
             continue
         status = other.get("status")
-        if status in pq.ACTIVE_STATUSES:
-            siblings.append(other)
-        elif status == pq.STATUS_DONE and (other.get("updated_at") or 0.0) >= queued_at:
+        if status in pq.ACTIVE_STATUSES or status == pq.STATUS_DONE and (other.get("updated_at") or 0.0) >= queued_at:
             siblings.append(other)
     return siblings
 
 
-def _external_overflow_drift(record: Dict[str, Any], store: MemoryStore, target: str) -> bool:
+def _external_overflow_drift(record: dict[str, Any], store: MemoryStore, target: str) -> bool:
     """True only when a stamped hash mismatches and no sibling explains it."""
     if not record.get("expected_previous_hash"):
         return False
@@ -111,7 +109,7 @@ def _external_overflow_drift(record: Dict[str, Any], store: MemoryStore, target:
     return not _overflow_siblings(record)
 
 
-def _apply_claimed(record: Dict[str, Any], store: MemoryStore) -> Dict[str, Any]:
+def _apply_claimed(record: dict[str, Any], store: MemoryStore) -> dict[str, Any]:
     """Apply one claimed journal record to *store*. Never raises for
     ordinary application failures -- returns ``{"outcome": ..., "error": ...}``
     (outcome is one of ``done``/``retry``/``dead``). May raise on a genuine
@@ -207,7 +205,7 @@ def claim_and_apply(
     max_attempts: int = pq.DEFAULT_MAX_ATTEMPTS,
     retry_delay_seconds: float = pq.DEFAULT_RETRY_DELAY_SECONDS,
     store: Optional[MemoryStore] = None,
-) -> Optional[Dict[str, Any]]:
+) -> Optional[dict[str, Any]]:
     """Claim and resolve exactly one journal record. Returns ``None`` when
     nothing is available to claim.
 
@@ -235,7 +233,7 @@ def claim_and_apply(
         outcome = {"outcome": "retry", "error": f"unexpected error: {e}"}
 
     status = outcome["outcome"]
-    evicted: List[str] = outcome.get("evicted") or []
+    evicted: list[str] = outcome.get("evicted") or []
 
     if status == "done":
         for text in evicted:
@@ -284,7 +282,7 @@ def run_once(
     kind: Optional[str] = None,
     store: Optional[MemoryStore] = None,
     **kwargs: Any,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Drain up to ``max_records`` journal records in one pass.
 
     Reuses a single :class:`MemoryStore` load across the whole pass (each
@@ -296,14 +294,14 @@ def run_once(
     """
     owner = owner or f"projection-{uuid.uuid4().hex[:8]}"
     active_store = store if store is not None else load_on_disk_store()
-    results: List[Dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
     for _ in range(max_records):
         r = claim_and_apply(owner, kind=kind, store=active_store, **kwargs)
         if r is None:
             break
         results.append(r)
 
-    counts: Dict[str, int] = {}
+    counts: dict[str, int] = {}
     for r in results:
         counts[r["outcome"]] = counts.get(r["outcome"], 0) + 1
 
@@ -312,7 +310,7 @@ def run_once(
 
 def get_status(
     *, kind: Optional[str] = None, stale_after_seconds: float = DEFAULT_STALE_AFTER_SECONDS
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Bounded health summary of the journal/projection -- safe to poll and
     to surface in a status line or dashboard widget.
 
@@ -365,7 +363,7 @@ def get_status(
     }
 
 
-def list_dead_letters(*, kind: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+def list_dead_letters(*, kind: Optional[str] = None, limit: int = 50) -> list[dict[str, Any]]:
     """Most-recently dead-lettered records first, bounded by ``limit``."""
     records = pq.list_all(kind=kind, status=pq.STATUS_DEAD)
     tail = records[-limit:] if limit else records

@@ -130,7 +130,7 @@ class TestKeylessProviderAlwaysAuthenticated:
         assert rows.get("opencode-free") is True
 
     def test_picker_source_includes_provider_with_models(self):
-        import model_tools  # noqa: F401 — plugin discovery
+        import model_tools
         from hermes_cli.model_switch import list_authenticated_providers
 
         provs = list_authenticated_providers(for_picker=True)

@@ -43,7 +43,7 @@ class _Server:
                     self.send_response(401)
                     self.end_headers()
                     return
-                body = ('{"data": [' + ",".join('{"id": "%s"}' % m for m in MODELS) + "]}").encode()
+                body = ('{"data": [' + ",".join(f'{{"id": "{m}"}}' for m in MODELS) + "]}").encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -114,7 +114,7 @@ def test_cross_origin_redirect_never_receives_key():
         srv.close()
         other.close()
     assert result["accepted"] and "could not reach this custom endpoint's model listing" in result["message"]
-    assert (f"/v1/models", f"Bearer {KEY}") in srv.seen  # own origin got the key
+    assert ("/v1/models", f"Bearer {KEY}") in srv.seen  # own origin got the key
     assert other.seen and all(auth is None for auth in other.authorizations)
 
 

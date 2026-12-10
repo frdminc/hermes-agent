@@ -122,7 +122,7 @@ def _migrate_overflow_file(path: Path, pq, *, cap: int) -> Dict[str, Any]:
     if not path.exists():
         return {"file": str(path), "ok": True, "inserted": False, "already_archived": True}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as e:
         return {"file": str(path), "ok": False, "error": f"malformed JSON: {e}"}
 
@@ -177,7 +177,7 @@ def _migrate_approval_file(path: Path, pq, *, cap: int) -> Dict[str, Any]:
     if not path.exists():
         return {"file": str(path), "ok": True, "inserted": False, "already_archived": True}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as e:
         return {"file": str(path), "ok": False, "error": f"malformed JSON: {e}"}
 

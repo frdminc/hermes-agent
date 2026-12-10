@@ -23,9 +23,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from agent.lsp import eventlog
 from agent.lsp.client import DIAGNOSTICS_DOCUMENT_WAIT, LSPClient, _diagnostic_key as _diag_key
+from agent.lsp.edit_check import EditChecks
 from agent.lsp.servers import (
     SERVERS, UNTRUSTED_SAFE_SERVERS, ServerContext, ServerDef, custom_servers, find_server_for_file,
-    find_servers_for_file, language_id_for,
+    find_servers_for_file, language_id_for, servers_for_file,
 )
 from agent.lsp.workspace import clear_cache, is_trusted_workspace, operator_workspace_roots, resolve_workspace_for_file
 
@@ -186,6 +187,7 @@ class LSPService:
         self._idle_reaper_task: Optional[asyncio.Task] = None
         # abs file path → diagnostics snapshot taken immediately before a write.
         self._delta_baseline: dict[str, _Diags] = {}
+        self._edit_checks = EditChecks()  # loop-thread state of start_edit_check
 
         if self._enabled and self._idle_timeout > 0:
             self._loop.run(self._start_idle_reaper(), timeout=2.0)
@@ -231,33 +233,58 @@ class LSPService:
             trusted_workspaces=lsp_cfg.get("trusted_workspaces"),
         )
 
-    def _server_for(self, file_path: str) -> Optional[ServerDef]:
-        """Config-declared servers first (they may claim an extension ahead of a built-in), then the registry."""
-        extra = find_server_for_file(file_path, self._extra_servers) if self._extra_servers else None
-        return extra or find_server_for_file(file_path)
+    def _candidates(self, file_path: str) -> list[ServerDef]:
+        """Non-disabled servers for ``file_path``, most preferred first: config-declared servers (they may
+        claim an extension ahead of a built-in), built-ins whose ``lsp.servers.<id>.command`` the user set,
+        then registry order."""
+        builtin = sorted(find_servers_for_file(file_path),
+                         key=lambda s: s.server_id not in self._binary_overrides)  # stable: registry order
+        # Disabling a server disables the native checker standing in for it: "typescript disabled" still
+        # means no TypeScript checking after the default moved to tsrs.
+        return [s for s in (*servers_for_file(file_path, self._extra_servers), *builtin)
+                if s.server_id not in self._disabled_servers and s.defers_to not in self._disabled_servers]
 
-    def _matching_servers(self, file_path: str, *, include_broken: bool = False) -> List[ServerDef]:
-        """Every config-declared (first) and built-in server for ``file_path`` that may run now:
-        not disabled, root not excluded, pair not broken (unless ``include_broken`` — used when a
-        retry is about to be attempted or a merged read should still see a live sibling client)."""
+    def _declined(self, srv: ServerDef, file_path: str) -> bool:
+        """True iff ``srv`` hands this file's project to the server it stands in for (``agent.lsp.compat``)."""
+        if srv.declines is None or srv.server_id in self._binary_overrides:  # a pinned command is a choice
+            return False
+        ws_root, gated = resolve_workspace_for_file(file_path)
+        if not (ws_root and gated):
+            return False
+        return srv.declines(srv.resolve_root(file_path, ws_root) or ws_root)
+
+    def _server_for(self, file_path: str) -> Optional[ServerDef]:
+        """The first primary candidate not declining the project and not broken for the file's root;
+        the last such candidate when every one is broken, so callers still see (and report) why the
+        file gets no diagnostics.  Additive linters (ruff) are excluded here and collected alongside
+        in :meth:`_matching_servers`."""
+        # A declining checker is never a candidate, not even as the last resort: it would give the
+        # project a different verdict (a pinned, broken pyright never hands a pyright project to ty).
+        cands = [s for s in self._candidates(file_path)
+                 if not (s.additive or s.server_id == "ruff") and not self._declined(s, file_path)]
+        for srv in cands[:-1]:
+            key = self._broken_key(srv, file_path)
+            if key is None or not self._is_broken(key):
+                return srv
+        return cands[-1] if cands else None
+
+    def _matching_servers(self, file_path: str, *, include_broken: bool = False) -> list[ServerDef]:
+        """Primary active server for ``file_path`` plus any additive sidecar linters (e.g. ruff)
+        that may run now: not disabled, root not excluded, trusted/untrusted-safe, pair not broken
+        (unless ``include_broken``)."""
         if not self._enabled:
             return []
-        # Read the registry through the servers module at CALL time: tests patch
-        # ``agent.lsp.servers.SERVERS`` in place, and the import-time binding would go stale.
-        from agent.lsp import servers as servers_mod
-        pool = (*self._extra_servers, *servers_mod.SERVERS) if self._extra_servers else servers_mod.SERVERS
-        out: List[ServerDef] = []
-        for srv in find_servers_for_file(file_path, pool):
-            if srv.server_id in self._disabled_servers:
-                continue
+        primary = self._server_for(file_path)
+        additives = [s for s in self._candidates(file_path) if s.additive or s.server_id == "ruff"]
+        raw = ([primary] if primary is not None else []) + additives
+        out: list[ServerDef] = []
+        for srv in raw:
             key = self._broken_key(srv, file_path)
             if key is None:
                 continue
             if not include_broken and self._root_excluded(key[1]):
                 eventlog.log_root_excluded(srv.server_id, key[1], file_path, invalid=self._exclude_roots is None)
                 continue
-            # Workspace trust (upstream): only UNTRUSTED_SAFE_SERVERS run in a checkout the operator
-            # has not trusted.  The include_broken readers skip silently; the gate itself logs once per call.
             if include_broken:
                 if srv.server_id not in UNTRUSTED_SAFE_SERVERS and not self._trusted(key[1]):
                     continue
@@ -395,6 +422,20 @@ class LSPService:
             diags = []
         self._set_delta_baseline(os.path.abspath(file_path), diags or [])
 
+    def start_edit_check(self, file_path: str, *, pre_text: Optional[str], post_text: Optional[str] = None,
+                         owner: Optional[str] = None, carry: tuple = ()):
+        """Non-blocking post-write check (``agent.lsp.edit_check``): a Future of the diagnostics the edit
+        introduced, or None when LSP doesn't handle the file.  Replaces snapshot_baseline +
+        get_diagnostics_sync on the write path, which blocked the write on both waits.  ``owner`` = the
+        editing session; ``carry`` = its undelivered notes for the file this check takes over.
+        ``pre_text`` / ``post_text`` = the edit's own before/after content: the check diagnoses these
+        snapshots, never whatever another session has written to the file since."""
+        if not self.enabled_for(file_path):
+            return None
+        from agent.lsp import edit_check
+        return edit_check.start(self, file_path, pre_text=pre_text, post_text=post_text, owner=owner,
+                                carry=carry)
+
     def _set_delta_baseline(self, abs_path: str, diags: _Diags) -> None:
         """Store a baseline, refreshing recency (pop + reinsert) so eviction tracks write order.
         Callers run on arbitrary threads; the multi-step mutation needs the lock (callers don't hold it)."""
@@ -466,34 +507,63 @@ class LSPService:
             self._set_delta_baseline(abs_path, fresh)
         return diags
 
-    def _mark_broken_for_file(self, file_path: str, exc: BaseException) -> None:
-        """Mark matching servers that have no healthy client broken after an outer timeout/error.
-        The outer ``_loop.run`` timeout cancels the in-flight spawn before ``_get_or_spawn`` could record
-        the failure; without this every later write would re-pay the full timeout.  A sibling server's
-        alive client (ruff vs pyright) is left running.  Also kills any half-initialized client and
-        logs the failure once."""
-        for srv in self._matching_servers(file_path, include_broken=True):
-            key = self._broken_key(srv, file_path)
+    def _detach_broken_targets(self, file_path: str, exc: BaseException,
+                               srv: Optional[ServerDef] = None) -> list[LSPClient]:
+        """Mark failing ``(server_id, root)`` pair(s) broken after an outer timeout/error and drop their
+        clients from the live maps. When ``srv`` is given, marks only that server; when ``srv`` is None
+        (outer multi-server timeout), skips any alive sibling (e.g. ruff vs pyright)."""
+        targets = [srv] if srv is not None else self._matching_servers(file_path, include_broken=True)
+        dropped: list[LSPClient] = []
+        for target in targets:
+            key = self._broken_key(target, file_path)
             if key is None:
                 continue
             with self._state_lock:
-                client = self._clients.get(self._live_key(srv, key[1]))
-            if client is not None and client.is_running:
+                live_client = self._clients.get(self._live_key(target, key[1]))
+            if srv is None and live_client is not None and live_client.is_running:
                 continue
             already_broken = self._is_broken(key)
             self._mark_broken(key)
             with self._state_lock:
-                ckey = self._live_key(srv, key[1])
+                ckey = self._live_key(target, key[1])
                 client = self._clients.pop(ckey, None)
                 self._last_used.pop(ckey, None)
-            if client is not None:
-                try:
-                    # Fire-and-forget shutdown — we're already on a slow path.
-                    self._loop.run(client.shutdown(), timeout=1.0)
-                except Exception:
-                    pass
             if not already_broken:
                 eventlog.log_spawn_failed(key[0], key[1], exc)
+            if client is not None:
+                dropped.append(client)
+        return dropped
+
+    def _detach_broken(self, file_path: str, exc: BaseException,
+                       srv: Optional[ServerDef] = None) -> Optional[LSPClient]:
+        """Mark the file's ``(server_id, root)`` pair broken after an outer timeout/error, drop its
+        client from the live maps and log the failure once; returns the dropped client for the caller
+        to shut down.  ``srv`` = the server the failed operation used: once a sibling operation marks
+        it broken, ``_server_for`` already answers the next candidate, which must not be marked broken
+        for this failure."""
+        target = srv or self._server_for(file_path)
+        if target is None:
+            return None
+        dropped = self._detach_broken_targets(file_path, exc, target)
+        return dropped[0] if dropped else None
+
+    def _mark_broken_for_file(self, file_path: str, exc: BaseException, srv: Optional[ServerDef] = None) -> None:
+        """Tool-thread bridge of :meth:`_detach_broken`: shuts dropped client(s) down through the loop."""
+        for client in self._detach_broken_targets(file_path, exc, srv):
+            try:
+                # Fire-and-forget shutdown — we're already on a slow path.
+                self._loop.run(client.shutdown(), timeout=1.0)
+            except Exception:
+                pass
+
+    async def _mark_broken_for_file_async(self, file_path: str, exc: BaseException,
+                                          srv: Optional[ServerDef] = None) -> None:
+        """Loop-side :meth:`_detach_broken` (``_mark_broken_for_file`` would block on the loop it runs on)."""
+        for client in self._detach_broken_targets(file_path, exc, srv):
+            try:
+                await asyncio.wait_for(client.shutdown(), timeout=1.0)
+            except Exception:  # best effort on an already-failed server; the pair is marked broken either way
+                logger.debug("shutdown of broken LSP client failed", exc_info=True)
 
     def shutdown(self) -> None:
         """Tear down all clients and stop the background loop."""
@@ -527,13 +597,15 @@ class LSPService:
 
     # ---- async internals ----
 
-    async def _snapshot_async(self, file_path: str, budget: Optional[float] = None) -> _Diags:
+    async def _snapshot_async(self, file_path: str, budget: Optional[float] = None,
+                              srv: Optional[ServerDef] = None) -> _Diags:
         # No fresh data for the pre-edit content → empty baseline.  Safe: the delta
         # filter then removes less, never more.  Never seed from stale stores.
-        return await self._open_and_wait_async(file_path, snapshot=True, budget=budget) or []
+        return await self._open_and_wait_async(file_path, snapshot=True, budget=budget, srv=srv) or []
 
     async def _open_and_wait_async(
         self, file_path: str, *, snapshot: bool = False, budget: Optional[float] = None,
+        srv: Optional[ServerDef] = None,
     ) -> Optional[_Diags]:
         """Open + wait for FRESH diagnostics on EVERY matching server, merged: ``[]`` = all checked
         clean, ``None`` = no server gave a verdict in budget.
@@ -543,18 +615,22 @@ class LSPService:
         computed a cold-root warm-up budget via :meth:`_wait_budget`), never below a server's own
         floor (``ServerDef.wait_timeout``).
         """
+        if srv is not None:
+            return await self._open_and_wait_one(srv, file_path, snapshot=snapshot, budget=budget, allow_fallback=True)
         servers = self._matching_servers(file_path)
         if not servers:
             return None
         results = await asyncio.gather(
-            *(self._open_and_wait_one(srv, file_path, snapshot=snapshot, budget=budget) for srv in servers),
+            *(self._open_and_wait_one(s, file_path, snapshot=snapshot, budget=budget,
+                                      allow_fallback=not (s.additive or s.server_id == "ruff"))
+              for s in servers),
             return_exceptions=True,
         )
         merged: _Diags = []
         got_verdict = False
-        for srv, result in zip(servers, results):
+        for s, result in zip(servers, results):
             if isinstance(result, Exception):
-                logger.debug("open/wait failed for %s (%s): %s", file_path, srv.server_id, result)
+                logger.debug("open/wait failed for %s (%s): %s", file_path, s.server_id, result)
                 continue
             if result is None:
                 continue
@@ -564,10 +640,15 @@ class LSPService:
 
     async def _open_and_wait_one(
         self, srv: ServerDef, file_path: str, *, snapshot: bool = False, budget: Optional[float] = None,
+        allow_fallback: bool = False,
     ) -> Optional[_Diags]:
-        client = await self._get_or_spawn(file_path, srv)
-        if client is None:
+        if allow_fallback:
+            client, used_srv = await self._client_for(file_path, srv)
+        else:
+            client, used_srv = await self._get_or_spawn(file_path, srv), srv
+        if client is None or used_srv is None:
             return None
+        srv = used_srv
         try:
             version = await client.open_file(file_path, language_id=language_id_for(file_path, srv))
             if not snapshot:
@@ -600,14 +681,18 @@ class LSPService:
                 merged.extend(client.diagnostics_for(file_path, fresh_only=True))
         return merged
 
+    async def _client_for(self, file_path: str, srv: Optional[ServerDef]) -> tuple[Optional[LSPClient], Optional[ServerDef]]:
+        """A client for ``file_path`` from ``srv`` or, when ``srv`` cannot start (``_get_or_spawn`` marks a
+        missing binary or a crash at spawn broken), from the next candidate, within this same request."""
+        while True:
+            client = await self._get_or_spawn(file_path, srv)
+            nxt = self._server_for(file_path)
+            if client is not None or nxt is None or nxt is srv:
+                return client, srv
+            srv = nxt
+
     async def _get_or_spawn(self, file_path: str, srv: Optional[ServerDef] = None) -> Optional[LSPClient]:
-        if srv is None:
-            # Raw first match (no enabled/disabled/broken gates — they run below): this is an
-            # internal path; the public entry points gate via enabled_for/_matching_servers.
-            from agent.lsp import servers as servers_mod
-            pool = (*self._extra_servers, *servers_mod.SERVERS) if self._extra_servers else servers_mod.SERVERS
-            matched = find_servers_for_file(file_path, pool)
-            srv = matched[0] if matched else None
+        srv = srv or self._server_for(file_path)
         if srv is None:
             return None
         if srv.server_id in self._disabled_servers:
@@ -620,6 +705,9 @@ class LSPService:
         root = srv.resolve_root(file_path, ws_root)
         if root is None:
             eventlog.log_disabled(srv.server_id, file_path, "exclude marker hit (server gated off)")
+            return None
+        if self._root_excluded(root):  # here, not only in enabled_for: a fallback resolves its own root
+            eventlog.log_root_excluded(srv.server_id, root, file_path, invalid=self._exclude_roots is None)
             return None
         if self._untrusted_denied(srv, root, file_path, self._trusted(root)):
             return None
@@ -644,7 +732,13 @@ class LSPService:
             return await self._attach_root(srv, client, root)
         if not owner:
             try:
-                client = await spawning
+                # Shielded: cancelling this waiter (its caller timed out) must not cancel the spawn
+                # every other waiter of this root shares.
+                client = await asyncio.shield(spawning)
+            except asyncio.CancelledError:
+                if spawning.cancelled():
+                    return None  # the owner was cancelled mid-spawn
+                raise
             except Exception:
                 return None
             return await self._attach_root(srv, client, root) if client is not None else None
@@ -662,6 +756,8 @@ class LSPService:
         finally:
             with self._state_lock:
                 self._spawning.pop(key, None)
+            if not spawning.done():
+                spawning.cancel()  # owner cancelled/failed mid-spawn: release the waiters
 
     @staticmethod
     async def _attach_root(srv: ServerDef, client: LSPClient, root: str) -> LSPClient:

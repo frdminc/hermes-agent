@@ -429,7 +429,7 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
             return []
         out: List[Dict[str, Any]] = []
         try:
-            with open(path, encoding="utf-8") as handle:
+            with open(path, encoding="utf-8-sig") as handle:
                 for line in handle:
                     line = line.strip()
                     if not line:

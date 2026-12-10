@@ -52,7 +52,14 @@ uv sync --locked --python "$py" "${extras[@]}" "${dev[@]}"
 uv cache prune --ci
 
 echo "BENCHSTEP sqlite wal check"
-.venv/bin/python -c "import sqlite3, sys, hermes_state_wal as w; v = w.is_sqlite_wal_reset_vulnerable(); print(f'Python {sys.version.split()[0]}, SQLite {sqlite3.sqlite_version}, WAL-reset vulnerable: {v}'); sys.exit(1 if v else 0)"
+.venv/bin/python -c "import sqlite3, sys
+try:
+    import sqlite_support as w
+except ImportError:
+    import hermes_state_wal as w
+v = w.is_sqlite_wal_reset_vulnerable()
+print(f'Python {sys.version.split()[0]}, SQLite {sqlite3.sqlite_version}, WAL-reset vulnerable: {v}')
+sys.exit(1 if v else 0)"
 
 echo "BENCHSTEP run_tests workers=${HERMES_TEST_WORKERS:-4} slice=${HERMES_TEST_SLICE:-}"
 # shellcheck disable=SC1091

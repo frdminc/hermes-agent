@@ -74,12 +74,12 @@ build_overlay_commit() {
     docs/github-ci-test-ref.md
   )
 
-  git -C "$top" fetch --quiet "$remote" "$workflow_ref" 2>/dev/null || true
+  git -C "$top" fetch --quiet "$remote" "+refs/heads/$workflow_ref:refs/remotes/$remote/$workflow_ref" 2>/dev/null || true
   local base_sha
-  if git -C "$top" rev-parse --verify --quiet "refs/heads/$workflow_ref^{commit}" >/dev/null; then
-    base_sha=$(git -C "$top" rev-parse "refs/heads/$workflow_ref^{commit}")
-  elif git -C "$top" rev-parse --verify --quiet "refs/remotes/$remote/$workflow_ref^{commit}" >/dev/null; then
+  if git -C "$top" rev-parse --verify --quiet "refs/remotes/$remote/$workflow_ref^{commit}" >/dev/null; then
     base_sha=$(git -C "$top" rev-parse "refs/remotes/$remote/$workflow_ref^{commit}")
+  elif git -C "$top" rev-parse --verify --quiet "refs/heads/$workflow_ref^{commit}" >/dev/null; then
+    base_sha=$(git -C "$top" rev-parse "refs/heads/$workflow_ref^{commit}")
   else
     echo "github-test-ref: missing $workflow_ref locally and on $remote" >&2
     return 1

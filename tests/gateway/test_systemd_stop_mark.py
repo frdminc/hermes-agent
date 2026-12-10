@@ -77,6 +77,7 @@ def test_dash_p_prevents_cwd_gateway_shadowing_on_stop_mark(tmp_path):
         cwd=tmp_path,
         capture_output=True,
         text=True,
+        check=False,
     )
     assert unprotected.returncode == 42
     assert "SHADOWED" in unprotected.stdout
@@ -87,6 +88,7 @@ def test_dash_p_prevents_cwd_gateway_shadowing_on_stop_mark(tmp_path):
         cwd=tmp_path,
         capture_output=True,
         text=True,
+        check=False,
     )
     assert "SHADOWED" not in isolated.stdout
     assert isolated.returncode != 42

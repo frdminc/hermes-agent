@@ -178,7 +178,7 @@ def test_status_installed_when_path_binary_exists(monkeypatch, tmp_path):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     from agent.lsp import cli as lsp_cli
 
-    monkeypatch.setattr(lsp_cli, "_binary_overrides_from_config", lambda: {})
+    monkeypatch.setattr(lsp_cli, "_binary_overrides_from_config", dict)
 
     def fake_which(name):
         if name == "marksman":

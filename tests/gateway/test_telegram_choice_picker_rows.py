@@ -70,7 +70,7 @@ def _make_adapter():
     adapter._reply_to_mode = None
     adapter._reply_to_message_id_for_send = lambda *a, **k: None
     adapter._thread_kwargs_for_send = lambda *a, **k: {}
-    adapter._link_preview_kwargs = lambda: {}
+    adapter._link_preview_kwargs = dict
     adapter.format_message = lambda text: text
     adapter._send_message_with_thread_fallback = AsyncMock(
         return_value=SimpleNamespace(message_id=42)

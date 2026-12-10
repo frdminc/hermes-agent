@@ -76,7 +76,7 @@ def target_char_budget(limit: int) -> int:
     return max(0, (limit * MEMORY_TARGET_PCT) // 100)
 
 
-def entries_char_total(entries: List[str]) -> int:
+def entries_char_total(entries: list[str]) -> int:
     """Serialized character count of *entries*, matching on-disk layout."""
     return len(ENTRY_DELIMITER.join(entries)) if entries else 0
 
@@ -115,7 +115,7 @@ def _merge_near_duplicate(left: str, right: str) -> str:
 
 
 def _durable_facts_preserved(
-    before: List[str], after: List[str], protected: Optional[set] = None,
+    before: list[str], after: list[str], protected: Optional[set] = None,
 ) -> bool:
     """True when every pinned / protected entry from *before* is still in *after*."""
     after_set = set(after)
@@ -128,12 +128,12 @@ def _durable_facts_preserved(
 
 
 def consolidate_entries(
-    entries: List[str],
+    entries: list[str],
     *,
     limit: int,
     protected: Optional[set] = None,
     target_chars: Optional[int] = None,
-) -> List[str]:
+) -> list[str]:
     """Free room by merging/summarizing oldest CONTENT. Never deletes an entry.
 
     Pinned entries and indices in *protected* are left untouched. Entry count
@@ -226,7 +226,7 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
         # Entry lists captured at load time (sanitized). Used so a pending
         # overlay can be merged into injection without pulling mid-session
         # landed writes into the cached prefix.
-        self._snapshot_entries: Dict[str, List[str]] = {"memory": [], "user": []}
+        self._snapshot_entries: dict[str, list[str]] = {"memory": [], "user": []}
         # Optional drain hook: (entries, target, limit, protected, target_chars,
         # queued_operations=None) -> list[str] | None. The journal consumer
         # installs an LLM consolidator here. apply_with_capacity falls back to
@@ -243,13 +243,13 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
         }
 
     @staticmethod
-    def _sanitize_entries_for_snapshot(entries: List[str], filename: str, *, log: bool = True) -> List[str]:
+    def _sanitize_entries_for_snapshot(entries: list[str], filename: str, *, log: bool = True) -> list[str]:
         """Return ``entries`` with any threat-matching entry replaced by the same
         ``[BLOCKED: ...]`` placeholder upstream's ``load_from_disk`` puts in the
         snapshot (strict scope). Empty / already-blocked entries pass through."""
         from tools.threat_patterns import scan_for_threats
 
-        sanitized: List[str] = []
+        sanitized: list[str] = []
         for entry in entries:
             findings = (scan_for_threats(entry, scope="strict")
                         if entry and not entry.startswith("[BLOCKED:") else None)
@@ -316,9 +316,9 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
         return False
 
     def _journal_capacity_write(
-        self, target: str, action: str, payload: Dict[str, Any],
+        self, target: str, action: str, payload: dict[str, Any],
         current: int, limit: int,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Durably journal a capacity-increasing write to the pending queue.
 
         Returns a ``queued``-shaped result so the agent knows the write is
@@ -381,9 +381,9 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
         }
 
     def _journal_fallback(
-        self, action: str, target: str, payload: Dict[str, Any],
+        self, action: str, target: str, payload: dict[str, Any],
         current: int, limit: int, error: str,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Fallback journal to a JSONL file when the SQLite queue is unavailable."""
         from pathlib import Path
         import json as _json
@@ -420,14 +420,14 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
                 ),
             }
 
-    def _fallback_pending_for_target(self, target: str) -> List[Dict[str, Any]]:
+    def _fallback_pending_for_target(self, target: str) -> list[dict[str, Any]]:
         """Accepted overflow records from the JSONL fallback journal."""
         import json as _json
 
         path = _memory_dir() / "pending_fallback.jsonl"
         if not path.exists():
             return []
-        out: List[Dict[str, Any]] = []
+        out: list[dict[str, Any]] = []
         try:
             with open(path, encoding="utf-8-sig") as handle:
                 for line in handle:
@@ -444,9 +444,9 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
             return out
         return out
 
-    def _list_pending_for_target(self, target: str) -> List[Dict[str, Any]]:
+    def _list_pending_for_target(self, target: str) -> list[dict[str, Any]]:
         """Return accepted/queued overflow records for *target*, oldest first."""
-        records: List[Dict[str, Any]] = []
+        records: list[dict[str, Any]] = []
         try:
             from tools import memory_pending_queue as pq
             records.extend(
@@ -460,7 +460,7 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
         return records
 
     @staticmethod
-    def _apply_overlay_op(working: List[str], op: Optional[Dict[str, Any]]) -> List[str]:
+    def _apply_overlay_op(working: list[str], op: Optional[dict[str, Any]]) -> list[str]:
         """Apply one queued op to a copy of entries. Skip unmatchable ops."""
         op = op or {}
         act = op.get("action")
@@ -482,8 +482,8 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
         return working
 
     def _apply_pending_overlay(
-        self, entries: List[str], records: List[Dict[str, Any]],
-    ) -> List[str]:
+        self, entries: list[str], records: list[dict[str, Any]],
+    ) -> list[str]:
         """Replay queued overflow records onto *entries* in enqueue order."""
         working = list(entries)
         for rec in records:
@@ -501,7 +501,7 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
                 working = self._apply_overlay_op(working, op)
         return working
 
-    def entries_for_read(self, target: str) -> List[str]:
+    def entries_for_read(self, target: str) -> list[str]:
         """Live on-disk entries plus accepted/queued overflow writes."""
         return self._apply_pending_overlay(
             list(self._entries_for(target)),
@@ -511,7 +511,7 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
 
     # -- operation interception ---------------------------------------------
 
-    def add(self, target: str, content: str) -> Dict[str, Any]:
+    def add(self, target: str, content: str) -> dict[str, Any]:
         """Append a new entry. Journals to the pending queue when at capacity."""
         token = _GUARD_OP.set(("add", {"content": content.strip()}))
         try:
@@ -520,7 +520,7 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
             _GUARD_OP.reset(token)
 
     def _edit(self, target: str, old_text: str, new_content: Optional[str],
-              matched_entry: Optional[str] = None) -> Dict[str, Any]:
+              matched_entry: Optional[str] = None) -> dict[str, Any]:
         """Replace/remove. A capacity-increasing replace journals when at capacity;
         remove (``new_content is None``) is never journaled."""
         op = None if new_content is None else ("replace", {"old_text": old_text, "content": new_content})
@@ -530,7 +530,7 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
         finally:
             _GUARD_OP.reset(token)
 
-    def apply_batch(self, target: str, operations: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def apply_batch(self, target: str, operations: list[dict[str, Any]]) -> dict[str, Any]:
         """Atomic batch. An over-limit batch journals (whole) when at capacity."""
         token = _GUARD_OP.set(("batch", {"operations": operations}))
         try:
@@ -538,7 +538,7 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
         finally:
             _GUARD_OP.reset(token)
 
-    def _would_overflow(self, action: str, payload: Dict[str, Any], entries: List[str], limit: int) -> bool:
+    def _would_overflow(self, action: str, payload: dict[str, Any], entries: list[str], limit: int) -> bool:
         """True when *action* is otherwise VALID and its result exceeds *limit*.
 
         Replays the operation on a copy with upstream's own ``_apply_batch_op`` so
@@ -569,7 +569,7 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
                 return False
         return bool(working) and len(ENTRY_DELIMITER.join(working)) > limit
 
-    def _mutate(self, target: str, mutate, *, skip_drift: bool = False) -> Dict[str, Any]:
+    def _mutate(self, target: str, mutate, *, skip_drift: bool = False) -> dict[str, Any]:
         """Upstream's single locked read-modify-write funnel, with the guard wrapped
         around the caller's ``mutate`` callback (so it runs inside the file lock, on
         the freshly reloaded entries, exactly where the fork's inline code used to)."""
@@ -597,7 +597,7 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
         return super()._mutate(target, guarded, skip_drift=skip_drift)
 
 
-    def apply_with_capacity(self, target: str, operations: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def apply_with_capacity(self, target: str, operations: list[dict[str, Any]]) -> dict[str, Any]:
         """Apply add/replace/remove operations without deleting durable entries.
 
         This is the projection consumer's entry point (see
@@ -644,7 +644,7 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
             if bak:
                 return _drift_error(self._path_for(target), bak)
 
-            working: List[str] = list(self._entries_for(target))
+            working: list[str] = list(self._entries_for(target))
             limit = self._char_limit(target)
             # Indices into `working` this call itself wrote -- never evicted.
             protected: set = set()
@@ -762,7 +762,7 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
         resp["evicted"] = []
         return resp
 
-    def _batch_error(self, target: str, message: str) -> Dict[str, Any]:
+    def _batch_error(self, target: str, message: str) -> dict[str, Any]:
         """Build a batch-abort error that reports live (uncommitted) state."""
         current = self._char_count(target)
         limit = self._char_limit(target)
@@ -794,7 +794,7 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
         block = self._render_block(target, sanitized)
         return block if block else None
 
-    def _success_response(self, target: str, message: str = None, **extra) -> Dict[str, Any]:
+    def _success_response(self, target: str, message: str | None = None, **extra) -> dict[str, Any]:
         resp = super()._success_response(target, message, **extra)
         # Capacity-awareness: surface queued count and warn when near the cap.
         current = self._char_count(target)

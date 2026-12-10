@@ -1513,7 +1513,7 @@ class TestForeignLaunchdGatewayStopStart:
         monkeypatch.setattr(gateway_cli, "get_launchd_plist_path", lambda: tmp_path / "ai.hermes.gateway.plist")
         monkeypatch.setattr(gateway_cli, "_find_foreign_launchd_gateway", lambda: None)
         monkeypatch.setattr(gateway_cli, "_find_foreign_launchd_gateway_plist", lambda: ("com.example.gw", plist))
-        monkeypatch.setattr(gateway_cli, "find_gateway_pids", lambda: [])
+        monkeypatch.setattr(gateway_cli, "find_gateway_pids", list)
         calls = []
         monkeypatch.setattr(gateway_cli, "_start_foreign_launchd_gateway", lambda label, path: calls.append(("start", label)))
         monkeypatch.setattr(gateway_cli, "run_gateway", lambda verbose=0, quiet=False, replace=False: calls.append("foreground"))
@@ -1563,7 +1563,7 @@ class TestForeignLaunchdGatewayStopStart:
 
         monkeypatch.setattr(gateway_cli, "get_launchd_plist_path", lambda: tmp_path / "ai.hermes.gateway.plist")
         monkeypatch.setattr(gateway_cli, "_launchd_service_registered", lambda label: False)
-        monkeypatch.setattr(gateway_cli, "launchd_gateway_labels_for_install", lambda: [])
+        monkeypatch.setattr(gateway_cli, "launchd_gateway_labels_for_install", list)
         monkeypatch.setattr(gateway_cli, "_find_foreign_launchd_gateway", lambda: ("com.example.gw", "gui/501", 4242))
         calls = []
         monkeypatch.setattr(gateway_cli, "_restart_foreign_launchd_gateway", lambda label, domain, pid: calls.append((label, domain, pid)))

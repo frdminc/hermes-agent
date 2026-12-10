@@ -128,8 +128,7 @@ def test_append_metrics_line_rotates_at_100kb(tmp_path, monkeypatch):
     # Pre-fill the file to just over 100KB
     big_line = "x" * 500
     with open(metrics_file, "w") as f:
-        for _ in range(205):  # 205 * ~500 chars = ~102,500 bytes (plus newlines)
-            f.write(big_line + "\n")
+        f.writelines(big_line + "\n" for _ in range(205))  # 205 * ~500 chars = ~102,500 bytes (plus newlines)
 
     size_before = metrics_file.stat().st_size
     assert size_before >= 100_000, f"Expected {size_before} >= 100000"

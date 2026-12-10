@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 # Bounded, cheap, non-Claude. Prefer free/quiet opencode-go when reachable.
 _CONSOLIDATION_MAX_TOKENS = 1024
 _CONSOLIDATION_TIMEOUT_SECONDS = 45.0
-_CONSOLIDATION_CANDIDATES: Tuple[Tuple[str, Optional[str]], ...] = (
+_CONSOLIDATION_CANDIDATES: tuple[tuple[str, Optional[str]], ...] = (
     ("opencode-go", None),
     ("deepseek", "deepseek-v4-flash"),
     ("deepseek", "deepseek/deepseek-v4-flash"),
@@ -60,7 +60,7 @@ def _provider_reachable(provider: str, model: Optional[str] = None) -> bool:
     return client is not None
 
 
-def _select_consolidation_model() -> Optional[Tuple[str, str]]:
+def _select_consolidation_model() -> Optional[tuple[str, str]]:
     """Prefer opencode-go if reachable; else deepseek-v4-flash. Never Claude."""
     for provider, model in _CONSOLIDATION_CANDIDATES:
         if provider.lower() == "anthropic" or (model or "").lower().startswith("claude"):
@@ -81,7 +81,7 @@ def _select_consolidation_model() -> Optional[Tuple[str, str]]:
     return None
 
 
-def _parse_consolidated_entries(content: str) -> Optional[List[str]]:
+def _parse_consolidated_entries(content: str) -> Optional[list[str]]:
     text = (content or "").strip()
     if not text:
         return None
@@ -106,7 +106,7 @@ def _parse_consolidated_entries(content: str) -> Optional[List[str]]:
     return [text] if text else None
 
 
-def _format_queued_operations(operations: Optional[Sequence[Dict[str, Any]]]) -> str:
+def _format_queued_operations(operations: Optional[Sequence[dict[str, Any]]]) -> str:
     if not operations:
         return "(none)"
     return json.dumps(list(operations), ensure_ascii=False, indent=2)
@@ -117,7 +117,7 @@ def _consolidation_prompt(
     *,
     target: str,
     target_chars: int,
-    queued_operations: Optional[Sequence[Dict[str, Any]]] = None,
+    queued_operations: Optional[Sequence[dict[str, Any]]] = None,
 ) -> str:
     store_text = ENTRY_DELIMITER.join(entries)
     return (
@@ -252,7 +252,7 @@ def _pre_drain_llm_consolidate(store) -> None:
             logger.exception("memory journal: failed to persist pre-drain consolidation")
 
 
-def _capacity_dead_alerts(results: Sequence[Dict[str, Any]]) -> List[str]:
+def _capacity_dead_alerts(results: Sequence[dict[str, Any]]) -> list[str]:
     dead = []
     for row in results:
         if row.get("outcome") != "dead":
@@ -367,7 +367,6 @@ def main() -> int:
 def _check_alerts(status: dict) -> list:
     """Return alert strings for stale pending records or fallback journal use."""
     alerts = []
-    now = time.time()
 
     # Check for records pending longer than the alert threshold.
     oldest_age = status.get("oldest_age_seconds", 0)

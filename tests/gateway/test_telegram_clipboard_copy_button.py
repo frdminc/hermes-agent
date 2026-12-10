@@ -131,7 +131,7 @@ class TestSendClipboardButtonAttachment:
             assert "reply_markup" not in kwargs or kwargs["reply_markup"] is None
         assert sent[-1]["reply_markup"] is not None
         assert len(adapter._clipboard_copy_state) == 1
-        token, entry = next(iter(adapter._clipboard_copy_state.items()))
+        _token, entry = next(iter(adapter._clipboard_copy_state.items()))
         assert entry["text"] == original
         assert entry["chat_id"] == "12345"
 

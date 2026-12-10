@@ -27,6 +27,7 @@ env:
 jobs:
   test:
     name: shard ${{ matrix.shard }}/10
+    if: ${{ !startsWith(github.ref_name, 'ci/run/js-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 135
     strategy:
@@ -90,15 +91,16 @@ jobs:
       - name: Install workspace deps and run JS/TS checks
         run: |
           set -euo pipefail
-          node scripts/build/node-deps.mjs --source . --workspace apps/desktop --workspace ui-tui
-          pnpm --dir apps/desktop exec vitest run --project ui --project ui-node src/lib/desktop-slash-commands.test.ts
+          node scripts/build/node-deps.mjs --source . --workspace apps/desktop --workspace ui-tui --workspace ui-tui/packages/hermes-ink
+          pnpm --dir ui-tui run build:ink
+          pnpm --dir apps/desktop exec vitest run --project ui --project ui-node src/lib/desktop-slash-commands.test.ts src/app/session/hooks/use-prompt-actions/index.test.tsx
           pnpm --dir ui-tui exec vitest run src/__tests__/createSlashHandler.test.ts
-          pnpm --dir apps/desktop exec oxlint src/app/session/hooks/use-prompt-actions/slash.ts src/lib/desktop-slash-commands.test.ts
+          pnpm --dir apps/desktop exec oxlint src/app/session/hooks/use-prompt-actions/slash.ts src/app/session/hooks/use-prompt-actions/index.test.tsx src/lib/desktop-slash-commands.ts src/lib/desktop-slash-commands.test.ts
 
   aggregate:
     name: aggregate results
     needs: [test, js-fork-checks]
-    if: always()
+    if: ${{ always() && !startsWith(github.ref_name, 'ci/run/js-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

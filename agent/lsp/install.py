@@ -78,6 +78,7 @@ INSTALL_RECIPES: dict[str, dict[str, Any]] = {
     "laravel-lsp": _manual("laravel-lsp"),
     # PowerShellEditorServices is a release-zip bundle driven by pwsh; we probe
     # the host so `hermes lsp status` reports its presence.
+    "powershell": _manual("pwsh"),
     "marksman": _manual("marksman"),
     "taplo": _manual("taplo"),
     "ruff": _manual("ruff"),

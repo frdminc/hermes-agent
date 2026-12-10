@@ -144,8 +144,11 @@ def list_pending(subsystem: str) -> list[dict[str, Any]]:
 def get_pending(subsystem: str, pending_id: str) -> Optional[dict[str, Any]]:
     """Return a single pending record by id, or None."""
     if subsystem == MEMORY:
+        active = (_pq.STATUS_PENDING, _pq.STATUS_PROCESSING, _pq.STATUS_FAILED)
         record = _pq.get(pending_id)
-        if record is not None and record.get("kind") == _pq.KIND_APPROVAL:
+        if (record is None or record.get("status") not in active) and not pending_id.startswith("legacy-approval-"):
+            record = _pq.get(f"legacy-approval-{pending_id}")
+        if record is not None and record.get("kind") == _pq.KIND_APPROVAL and record.get("status") in active:
             return _pq_record_to_pending(record, subsystem)
         return None
     path = _pending_path(subsystem, pending_id)
@@ -161,7 +164,11 @@ def get_pending(subsystem: str, pending_id: str) -> Optional[dict[str, Any]]:
 def discard_pending(subsystem: str, pending_id: str) -> bool:
     """Delete a pending record. Returns True if it existed."""
     if subsystem == MEMORY:
-        return _pq.discard(pending_id, reason="discarded by user")
+        if _pq.discard(pending_id, reason="discarded by user"):
+            return True
+        if not pending_id.startswith("legacy-approval-"):
+            return _pq.discard(f"legacy-approval-{pending_id}", reason="discarded by user")
+        return False
     try:
         path = _pending_path(subsystem, pending_id)
         if path.exists():

@@ -438,3 +438,54 @@ def test_staged_hint_keeps_command_for_chat_gateway_platform(hermes_home, monkey
     monkeypatch.setenv("HERMES_SESSION_PLATFORM", "telegram")
     r = _stage_one_memory_write()
     assert "/memory pending" in r["message"], r["message"]
+
+
+def test_handle_pending_subcommand_accepts_unprefixed_migrated_legacy_ids(hermes_home):
+    import time
+    from pathlib import Path
+
+    from approval import write_approval as wa
+    from hermes_cli.write_approval_commands import handle_pending_subcommand
+    from tools.memory_tool import MemoryStore
+
+    folder = Path(hermes_home) / "pending" / "memory"
+    folder.mkdir(parents=True, exist_ok=True)
+    for pid, content in (
+        ("keepme01", "MEMORY_REVIEW_APPROVED"),
+        ("dropme02", "MEMORY_REVIEW_REJECTED"),
+        ("dropme03", "MEMORY_REVIEW_REJECTED_ALL"),
+    ):
+        (folder / f"{pid}.json").write_text(
+            json.dumps(
+                {
+                    "id": pid,
+                    "subsystem": "memory",
+                    "action": "add",
+                    "summary": f"add {content}",
+                    "origin": "foreground",
+                    "created_at": time.time(),
+                    "payload": {"action": "add", "target": "memory", "content": content},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    store = MemoryStore()
+    store.load_from_disk()
+    approved = handle_pending_subcommand(wa.MEMORY, ["approve", "keepme01"], memory_store=store)
+    assert "Approved 1 memory write" in approved, approved
+    assert store.memory_entries == ["MEMORY_REVIEW_APPROVED"]
+
+    again = handle_pending_subcommand(wa.MEMORY, ["approve", "keepme01"], memory_store=store)
+    assert again == "No pending memory write with id 'keepme01'."
+
+    rejected = handle_pending_subcommand(wa.MEMORY, ["reject", "dropme02"])
+    assert rejected == "Rejected pending memory write 'dropme02'."
+
+    missing = handle_pending_subcommand(wa.MEMORY, ["deny", "nope"])
+    assert missing == "No pending memory write with id 'nope'."
+
+    dropped = handle_pending_subcommand(wa.MEMORY, ["drop", "all"])
+    assert "Rejected 1 pending memory write" in dropped, dropped
+    assert not list(folder.glob("*.json"))
+

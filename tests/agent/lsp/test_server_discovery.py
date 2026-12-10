@@ -73,6 +73,7 @@ def test_install_recipes_cover_new_path_servers():
     for pkg in ("ruff", "marksman", "taplo"):
         assert pkg in INSTALL_RECIPES
         assert INSTALL_RECIPES[pkg]["bin"] == pkg
+    assert INSTALL_RECIPES["powershell"] == {"strategy": "manual", "pkg": "", "bin": "pwsh"}
 
 
 def test_spawn_pyright_prefers_basedpyright(monkeypatch, tmp_path):

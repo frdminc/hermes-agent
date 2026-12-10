@@ -159,7 +159,7 @@ def llm_capacity_consolidator(
     provider, model = selected
     try:
         from agent.auxiliary_client import call_llm
-        from tools.threat_patterns import first_threat_message
+        from approval.threat_patterns import first_threat_message
     except Exception:
         logger.exception("memory journal: cannot import consolidator dependencies")
         return None

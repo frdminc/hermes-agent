@@ -227,7 +227,7 @@ def _connection():
     # since v2026.9.14 nothing else restricts it, so this module secures its own directory.
     _restrict_permissions(path.parent, is_dir=True)
 
-    from hermes_state import apply_wal_with_fallback, preflight_db_writability
+    from sqlite_support import apply_wal_with_fallback, preflight_db_writability
 
     preflight_db_writability(path, db_label="memory_pending.db")
 

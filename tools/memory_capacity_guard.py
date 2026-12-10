@@ -247,7 +247,7 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
         """Return ``entries`` with any threat-matching entry replaced by the same
         ``[BLOCKED: ...]`` placeholder upstream's ``load_from_disk`` puts in the
         snapshot (strict scope). Empty / already-blocked entries pass through."""
-        from tools.threat_patterns import scan_for_threats
+        from approval.threat_patterns import scan_for_threats
 
         sanitized: list[str] = []
         for entry in entries:
@@ -277,7 +277,7 @@ class GuardedMemoryStore(_UpstreamMemoryStore):
         raw, read_ok = self._read_raw_checked(path)
         if not read_ok:
             return _READ_FAILED
-        bak = None if skip_drift else self._detect_external_drift(target, raw)
+        bak = self._drift_backup(target, raw) if (not skip_drift and self._has_oversized_entry(target, raw)) else None
         self._set_entries(target, list(dict.fromkeys(self._parse_entries(raw))))
         return bak
 

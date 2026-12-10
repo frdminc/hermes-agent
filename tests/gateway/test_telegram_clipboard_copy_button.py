@@ -401,7 +401,7 @@ class TestOtherCallbacksUnaffected:
         query = _query("ea:once:5")
 
         with patch.dict(os.environ, ALLOW_ALL, clear=False), \
-             patch("tools.approval.resolve_gateway_approval", return_value=1):
+             patch("approval.gate.resolve_gateway_approval", return_value=1):
             await adapter._handle_callback_query(_update_for(query), MagicMock())
 
         assert 5 not in adapter._approval_state

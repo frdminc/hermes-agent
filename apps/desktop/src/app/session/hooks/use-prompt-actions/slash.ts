@@ -1534,13 +1534,13 @@ export function useSlashCommand(deps: SlashCommandDeps) {
         const submittingSession = sessionHint || initialRuntimeId
         const name = submittedDesktopSlashName(`/${typedName}`, submittingSession).slice(1)
         const command = name === typedName ? typedCommand : `/${name}${typedCommand.replace(/^\/+\S+/, '')}`
-        const ctx: SlashActionCtx = { arg, command, name, recordInput, sessionHint }
+        const retiredCtx: SlashActionCtx = { arg, command, name, recordInput, sessionHint }
         // A retired name answers with the catalog's notice and runs nothing: no alias rewrite, no
         // skill routing. Without a catalog, slash.exec answers it the same way.
         const retiredNotice = desktopRetiredSlashNotice(`/${name}`, submittingSession)
 
         if (retiredNotice) {
-          const resolved = await withSlashOutput(ctx)
+          const resolved = await withSlashOutput(retiredCtx)
           resolved?.render(retiredNotice)
 
           return
